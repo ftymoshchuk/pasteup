@@ -477,6 +477,47 @@ Upscales each selected bundle into `<created_output_root_path>/<bundle>/Upscaled
   `same_name_files` and `message`
 - `message` (str)
 
+### Background runs: `POST /api/jobs/runs/...`
+A batch can take minutes, half an hour for many bundles upscaled 4x, and the
+endpoints above answer only once it is done. These start the same job in the
+background instead and answer at once, so its progress can be shown:
+
+- `POST /api/jobs/runs/generate-all-folders`
+- `POST /api/jobs/runs/generate-cover-collage-batch`
+- `POST /api/jobs/runs/upscale-images-batch`
+- `POST /api/jobs/runs/upscale-images` (one bundle, whose images are counted)
+
+Each takes the same request body as the endpoint of the same name without
+`/runs`, and checks it the same way first, so a bad request is still a `400`.
+A good one answers `202` with the run's status. One run goes at a time: while
+one does, starting another answers `409`.
+
+### `GET /api/jobs/runs/{run_id}`
+A run's status, to ask after every second or so:
+- `run_id` (str)
+- `kind` (`"sheets"` | `"cover"` | `"upscale"`)
+- `batch` (bool): false for one bundle
+- `status` (`"running"` | `"done"` | `"failed"`)
+- `bundles_total`, `bundles_done` (int)
+- `bundle_number` (int | null), `bundle_name` (str | null): the bundle being
+  worked on, counted from 1, while the run is going
+- `step` (str | null), `step_done`, `step_total` (int | null): what that
+  bundle is doing, such as `"Upscaling images"`, and how many of its images are
+  done, when they are counted
+- `elapsed_seconds` (float)
+- `result` (object | null): once `done`, the response the endpoint without
+  `/runs` would have given, with each bundle's own outcome in it
+- `error` (str | null): why a `failed` run stopped
+
+Runs are kept in memory, so they are forgotten when Pasteup stops: a run id it
+doesn't know answers `404`, which means a restart stopped that run part way.
+Whatever it finished by then is in the output folder.
+
+### `GET /api/jobs/runs/latest`
+The run started last, in the same shape, or `204` with no body if nothing has
+been started since Pasteup started. The page asks on loading, so a reload
+during a batch goes back to showing its progress.
+
 ---
 
 ## Using the app
@@ -507,6 +548,9 @@ Upscales each selected bundle into `<created_output_root_path>/<bundle>/Upscaled
      in an `Upscaled` folder (`POST /api/jobs/upscale-images`, or
      `POST /api/jobs/upscale-images-batch`). It runs on its own, with no
      sheets or cover needed.
+   Making images for many bundles, or upscaling, shows which bundle it's on,
+   how many are left and how long it has taken. Reloading the page keeps
+   showing it.
 5. **Your files** lists what was made and where it was saved; **Copy** puts a
    path on the clipboard.
 
