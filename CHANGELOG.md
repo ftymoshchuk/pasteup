@@ -7,7 +7,19 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
+- A bundle can keep its images in format folders, such as `PNG Files` beside
+  `JPG Files`, as clip art is often sold. It used to fail its check with "No
+  supported image files were found at the top level". Sheets and covers use
+  its PNG folder, so each item shows once; upscaling copies each format folder
+  in its own format.
+- **Saves to** can be changed, by typing or with a **Browse…** of its own,
+  instead of always being a `---Created---` folder next to the folder scanned.
+  The page remembers the choice for that folder. An output folder inside the
+  folder of bundles, such as a `-Done-` folder, is no longer listed as a
+  bundle.
 - **Showcase** preview sheets: every image, trimmed to its content, side by
   side in rows (or columns) that fill each sheet, shared evenly over the
   fewest sheets that hold up to **Most images a sheet**: 14 make two sheets of
@@ -19,16 +31,6 @@ All notable changes to Pasteup are recorded here. The format follows
   until the end. Reloading the page keeps showing it. If Pasteup is stopped
   part way, the page says so instead of waiting forever.
   (`POST /api/jobs/runs/...`, `GET /api/jobs/runs/{run_id}`)
-- A bundle can keep its images in format folders, such as `PNG Files` beside
-  `JPG Files`, as clip art is often sold. It used to fail its check with "No
-  supported image files were found at the top level". Sheets and covers use
-  its PNG folder, so each item shows once; upscaling copies each format folder
-  in its own format.
-- **Saves to** can be changed, by typing or with a **Browse…** of its own,
-  instead of always being a `---Created---` folder next to the folder scanned.
-  The page remembers the choice for that folder. An output folder inside the
-  folder of bundles, such as a `-Done-` folder, is no longer listed as a
-  bundle.
 
 ### Changed
 - Upscaled images go straight into `PNG` and `JPG` folders inside the bundle's
@@ -85,6 +87,7 @@ The first release on PyPI.
   already running and moves to a free port when another program has 8000.
   `pasteup --shortcut` makes a double-click launcher.
 
-[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ftymoshchuk/pasteup/releases/tag/v0.1.0
