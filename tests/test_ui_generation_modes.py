@@ -139,6 +139,12 @@ def test_index_offers_upscaling_as_an_output_of_its_own() -> None:
 
     assert [f'<option value="{scale}"' in select for scale in (2, 3, 4)] == [True, True, True]
     assert 'button id="upscale-button" class="secondary-button" type="button" disabled>Upscale images</button>' in normalized
+    # Upscaled images used to go in an Upscaled folder, and every image was
+    # saved in both formats; since 0.3.0 neither is so (#23).
+    tile = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
+    assert "Upscaled folder" not in tile
+    assert "Every image made bigger, in a PNG and a JPG folder." in tile
+    assert "A bundle with its own PNG and JPG folders keeps each image in its format." in tile
 
 
 def test_app_js_upscales_one_bundle_or_many() -> None:
