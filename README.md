@@ -97,6 +97,11 @@ files. It also builds the package, checks the README renders on PyPI and
 installs the wheel. Its `ci-passed` job succeeds only when every other job
 does, and is the one check `main` requires.
 
+Every action the workflows use is pinned to a commit, and the dependencies in
+`pyproject.toml` are pinned with `~=`. Once a week Dependabot proposes moving
+those pins, each as a pull request that has to pass `ci-passed` like any other
+(`.github/dependabot.yml`).
+
 `scripts/protect-repo.sh` applies the repository's branch ruleset and security
 settings through the GitHub CLI; it needs `gh` signed in as a repository admin.
 
