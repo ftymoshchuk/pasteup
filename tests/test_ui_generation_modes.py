@@ -252,3 +252,29 @@ def test_app_js_reads_and_resets_manual_cover_collage_include_list() -> None:
     assert 'selected_cover_images: readSelectedCoverCollageImages(),' in script
     assert 'function resetCoverCollageIncludeList() {' in script
     assert 'resetCoverCollageIncludeList();' in script
+
+
+def test_index_offers_showcase_sheets_first() -> None:
+    """Showcase sheets (#24): every image, side by side, filling each sheet."""
+    html = INDEX_TEMPLATE.read_text()
+    select = html[html.index('<select id="sheet-layout"') : html.index("</select>", html.index('<select id="sheet-layout"'))]
+
+    assert '<option value="showcase" selected>Showcase</option>' in select
+    assert '<option value="grid">Grid of 12</option>' in select
+    assert select.index('value="showcase"') < select.index('value="grid"')
+    assert '<input id="images-per-sheet" type="number" value="12" min="1" max="30" step="1" />' in html
+    # A showcase places every image, so the part-filled page is the grid's alone.
+    assert '<label id="include-partial-page-option" class="check" hidden>' in html
+
+
+def test_app_js_sends_the_sheet_layout_and_describes_it() -> None:
+    script = APP_JS.read_text()
+
+    assert 'include_partial_page: readSheetLayout() === "grid" && Boolean(includePartialPageEl?.checked),' in script
+    assert "layout: readSheetLayout()," in script
+    assert "images_per_page: readImagesPerSheet()," in script
+    # Shared out as services/showcase.py does, so the check says what will be made.
+    assert "return Array.from({ length: sheetCount }, (_, index) => base + (index < extra ? 1 : 0));" in script
+    assert 'if (readSheetLayout() === "showcase" || imageCount - fullSheets * IMAGES_PER_SHEET <= 0) {' in script
+    assert "if (!validateSheetSettings()) {" in script
+    assert "  updateSheetLayoutControls();\n  refreshScanSheetCounts();" in script

@@ -8,8 +8,9 @@ The name comes from *paste-up*, how clip art was used before desktop
 publishing: cut out by hand and pasted onto a layout board.
 
 ## What it does
-- **Preview sheets:** 4x3 grids of your images on a white page, as PNG or JPG
-  at a chosen DPI.
+- **Preview sheets:** every image on white pages, as PNG or JPG at a chosen
+  DPI: as a **showcase**, side by side in rows that fill each sheet, or in a
+  4x3 grid.
 - **Cover collage:** a single page in one of three layouts, for a listing's
   main image.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
@@ -169,11 +170,15 @@ Default UI values:
 - `background_tolerance`: `240`
 - `background_feather`: `1`
 - `include_partial_page`: `false`
+- sheet `layout`: `showcase` in the app; `grid` for API requests that leave it
+  out, as before
+- `images_per_page`: `12` (showcase only)
 - upscaling `scale`: `2` (also `3` or `4`)
 
 Behavior defaults:
 - Scan sample size: first `5` files (`sample_files`) in sorted order.
-- Images per page: `12` (fixed 4x3).
+- Images per page: `12` in the grid (4x3); in a showcase, at most
+  `images_per_page`, shared evenly over the fewest sheets that hold them.
 - Export naming: `page_001`, `page_002`, ...
 - Export conflict handling: never overwrite existing `page_###`; continue at next index.
 - Upscaled images keep their image's name, in `PNG` and `JPG` folders inside
@@ -276,7 +281,8 @@ Validates selected batch subfolders under a scanned parent folder and reports wh
 - `message` (str): validation summary.
 
 ### `POST /api/jobs/generate`
-Used by the UI in **One bundle** mode. Scans one folder, composes pages with a fixed 4x3 layout, and exports files.
+Used by the UI in **One bundle** mode. Scans one folder, composes its images
+into pages in the chosen layout, and exports them.
 
 **Request body**
 ```json
@@ -293,9 +299,27 @@ Used by the UI in **One bundle** mode. Scans one folder, composes pages with a f
   "background_clean_mode": "off",
   "background_tolerance": 240,
   "background_feather": 1,
-  "include_partial_page": false
+  "include_partial_page": false,
+  "layout": "showcase",
+  "images_per_page": 12
 }
 ```
+
+**Layout fields** (`/generate` and `/generate-all-folders`)
+- `layout` (`grid` | `showcase`, default `grid`):
+  - `grid`: twelve images a page, each centred in a cell of a 4x3 grid.
+  - `showcase`: every image, trimmed to its content (a cutout to what it
+    shows, an image on white to what isn't near-white), laid out in rows that
+    span the page's width, or in columns where pieces stack better, as a
+    masonry wall. The arrangement is the one that covers most of the page with
+    rows of even height and no piece dwarfed by the rest; images may be
+    reordered within a page for it, and the same images always get the same
+    sheet. Nothing is cropped or overlaps, and room left over is spread between
+    the images before it goes round the edges.
+- `images_per_page` (int, 1-30, default `12`; showcase only): the most images a
+  sheet holds. Images are shared evenly over the fewest sheets that hold them:
+  14 make two sheets of 7, not 12 and 2. Every image is placed, so
+  `include_partial_page` doesn't apply and `images_dropped` is `0`.
 
 **Output quality fields** (shared by `/generate`, `/generate-all-folders`,
 `/generate-cover-collage` and `/generate-cover-collage-batch`)
@@ -572,9 +596,11 @@ during a batch goes back to showing its progress.
    alike, and DPI to upscaled images too. **Clean up white backgrounds** can
    make near-white backgrounds pure white or transparent.
 4. **Make your images.**
-   - **Preview sheets:** every image, 12 to a page (`POST /api/jobs/generate`,
-     or `POST /api/jobs/generate-all-folders` for many bundles), optionally with a
-     part-filled last page and an MP4 preview video.
+   - **Preview sheets:** every image (`POST /api/jobs/generate`, or
+     `POST /api/jobs/generate-all-folders` for many bundles), as a
+     **Showcase**, side by side filling each sheet, up to **Most images a
+     sheet** on each, or in a **Grid of 12**, optionally with a part-filled
+     last page. Either can come with an MP4 preview video.
    - **Cover collage:** one cover in the chosen layout
      (`POST /api/jobs/generate-cover-collage`, or
      `POST /api/jobs/generate-cover-collage-batch`). **Only use certain images**
@@ -592,12 +618,14 @@ during a batch goes back to showing its progress.
 ---
 
 ## Known Constraints
-- Layout is fixed to **4 columns x 3 rows** (12 images per page) only.
-- No custom row/column configuration in MVP.
+- The grid is fixed to **4 columns x 3 rows** (12 images per page).
+- A showcase can't fill a page that its images' shapes don't suit, such as two
+  wide pieces on a square page: what's left is spread evenly rather than left
+  in one band.
 - A scan reads a bundle's own folder and its format folders, not folders
   further down.
-- Trailing images that do not fill a complete page are left out by default; the
-  response reports how many. Set `include_partial_page: true` to render that final
+- In the grid, trailing images that do not fill a complete page are left out by
+  default; the response reports how many. Set `include_partial_page: true` to render that final
   page with its unused cells left white.
 - Upscaling resamples each image: edges stay smooth, but no detail is added,
   so at 4x clip art looks soft. AI upscalers can invent detail; Pasteup has
@@ -645,8 +673,8 @@ The margin and gaps leave no room for a 4x3 grid on the page. Reduce `margin`
 or `gap`, or enlarge the page.
 
 ### Some images are missing from the output
-Trailing images that do not fill a complete 12-image page are left out by
-default. The response's `images_dropped` says how many; set
+In the grid layout, trailing images that do not fill a complete 12-image page
+are left out by default; a showcase places every image. The response's `images_dropped` says how many; set
 `include_partial_page: true` (in the app, tick **Include a part-filled last
 page**) to render them on a final, partly-filled page.
 

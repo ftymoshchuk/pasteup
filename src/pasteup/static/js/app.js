@@ -62,6 +62,11 @@ const backgroundCleanModeEl = document.getElementById("background-clean-mode");
 const backgroundToleranceEl = document.getElementById("background-tolerance");
 const backgroundFeatherEl = document.getElementById("background-feather");
 const includePartialPageEl = document.getElementById("include-partial-page");
+const includePartialPageOptionEl = document.getElementById("include-partial-page-option");
+const sheetLayoutEl = document.getElementById("sheet-layout");
+const imagesPerSheetEl = document.getElementById("images-per-sheet");
+const showcaseSettingsEl = document.getElementById("showcase-settings");
+const sheetsCopyEl = document.getElementById("sheets-copy");
 
 const upscaleScaleEl = document.getElementById("upscale-scale");
 
@@ -113,6 +118,8 @@ const generationState = {
   validatedBatchSelectionSignature: "",
   // "Saves to" when the folder was last scanned, which the bundle list leaves out.
   outputFolderAtScan: "",
+  // The last scan's answer, to say again when the sheet layout changes.
+  lastScanResult: null,
   busy: false,
 };
 
@@ -244,7 +251,10 @@ function readOutputQualitySettings() {
 function readCommonGenerationSettings() {
   return {
     ...readOutputQualitySettings(),
-    include_partial_page: Boolean(includePartialPageEl?.checked),
+    // The part-filled page belongs to the grid; a showcase places every image.
+    include_partial_page: readSheetLayout() === "grid" && Boolean(includePartialPageEl?.checked),
+    layout: readSheetLayout(),
+    images_per_page: readImagesPerSheet(),
     page_width: Number(pageWidthEl.value),
     page_height: Number(pageHeightEl.value),
     gap: Number(gapEl.value),
@@ -255,6 +265,70 @@ function readCommonGenerationSettings() {
     duration_seconds: createPreviewVideoEl?.checked ? Number(videoDurationSecondsEl?.value) : undefined,
     transition: videoTransitionEl?.value || "none",
   };
+}
+
+function readSheetLayout() {
+  return sheetLayoutEl?.value === "grid" ? "grid" : "showcase";
+}
+
+function readImagesPerSheet() {
+  return Number(imagesPerSheetEl?.value) || IMAGES_PER_SHEET;
+}
+
+// A showcase shares images out evenly over the fewest sheets that hold them,
+// larger sheets first, as services/showcase.py does: 13 make 7 and 6.
+function planShowcaseSheets(imageCount) {
+  const perSheet = Math.max(1, readImagesPerSheet());
+  const sheetCount = Math.ceil(imageCount / perSheet);
+  if (sheetCount === 0) {
+    return [];
+  }
+  const base = Math.floor(imageCount / sheetCount);
+  const extra = imageCount % sheetCount;
+  return Array.from({ length: sheetCount }, (_, index) => base + (index < extra ? 1 : 0));
+}
+
+function countSheets(imageCount, fullSheets) {
+  return readSheetLayout() === "showcase" ? planShowcaseSheets(imageCount).length : fullSheets;
+}
+
+function validateSheetSettings() {
+  if (readSheetLayout() !== "showcase" || !imagesPerSheetEl) {
+    return true;
+  }
+  const value = Number(imagesPerSheetEl.value);
+  if (Number.isInteger(value) && value >= 1 && value <= 30) {
+    return true;
+  }
+  reportSettingsProblem("Most images a sheet must be a whole number from 1 to 30.", imagesPerSheetEl);
+  return false;
+}
+
+function updateSheetLayoutControls() {
+  const isShowcase = readSheetLayout() === "showcase";
+  if (showcaseSettingsEl) {
+    showcaseSettingsEl.hidden = !isShowcase;
+  }
+  if (includePartialPageOptionEl) {
+    includePartialPageOptionEl.hidden = isShowcase;
+  }
+  if (sheetsCopyEl) {
+    sheetsCopyEl.textContent = isShowcase
+      ? "Every image, side by side, filling each sheet."
+      : `Every image, ${IMAGES_PER_SHEET} to a sheet in a grid.`;
+  }
+}
+
+// What the check said about sheets depends on the layout, so it is said again.
+function refreshScanSheetCounts() {
+  if (generationState.busy) {
+    return;
+  }
+  if (generationState.mode === "batch" && generationState.batchValidationResults.length > 0) {
+    renderBatchCheckSummary();
+  } else if (generationState.mode === "single" && generationState.lastScanResult?.valid) {
+    renderScanSummary(generationState.lastScanResult);
+  }
 }
 
 // Point at the field to fix: open the section it is in, then let the browser
@@ -1226,6 +1300,14 @@ function renderResultCard(container, {
 }
 
 function describeFoundImages(imageCount, fullSheets) {
+  if (readSheetLayout() === "showcase") {
+    const sheets = planShowcaseSheets(imageCount);
+    const sizes = sheets.length > 1 && sheets[0] !== sheets.at(-1)
+      ? `, of ${sheets[0]} and ${sheets.at(-1)}`
+      : sheets.length > 1 ? ` of ${sheets[0]}` : "";
+    return `Found ${pluralize(imageCount, "image")}: ${pluralize(sheets.length, "showcase sheet")}${sizes}.`;
+  }
+
   if (fullSheets === 0) {
     return `Found ${pluralize(imageCount, "image")}: not enough to fill a sheet of ${IMAGES_PER_SHEET}.`;
   }
@@ -1236,7 +1318,7 @@ function describeFoundImages(imageCount, fullSheets) {
 
 // Said before anything is made, because by default left-over images are skipped.
 function describeLeftOverTip(imageCount, fullSheets) {
-  if (imageCount - fullSheets * IMAGES_PER_SHEET <= 0) {
+  if (readSheetLayout() === "showcase" || imageCount - fullSheets * IMAGES_PER_SHEET <= 0) {
     return "";
   }
 
@@ -1646,6 +1728,7 @@ async function scanCurrentFolder({ preserveSubfolderPicker = false } = {}) {
     output_folder_path: generationState.outputFolderAtScan || null,
   });
   const result = ok ? data : buildFailedScanResult(errorMessage);
+  generationState.lastScanResult = result;
   renderScanSummary(result);
   const scannedFolderPath = readMainInputFolderPath();
   setScannedRootFolder(scannedFolderPath);
@@ -1724,7 +1807,10 @@ function renderBatchCheckSummary() {
     summaryRows: [
       { label: "Ready", value: pluralize(readyResults.length, "bundle") },
       { label: "Images", value: pluralize(readyResults.reduce((sum, result) => sum + (result.image_count ?? 0), 0), "image") },
-      { label: "Full sheets", value: pluralize(readyResults.reduce((sum, result) => sum + (result.estimated_pages ?? 0), 0), "sheet") },
+      {
+        label: readSheetLayout() === "showcase" ? "Sheets" : "Full sheets",
+        value: pluralize(readyResults.reduce((sum, result) => sum + countSheets(result.image_count ?? 0, result.estimated_pages ?? 0), 0), "sheet"),
+      },
     ],
     sections: [
       renderListSection(
@@ -2129,6 +2215,10 @@ generateButton?.addEventListener("click", async () => {
     return;
   }
 
+  if (!validateSheetSettings()) {
+    return;
+  }
+
   if (generationState.mode === "batch") {
     const { availableCount, selectedCount } = getBatchGenerationSelectionDetails();
     if (availableCount === 0) {
@@ -2349,6 +2439,12 @@ async function resumeRun() {
 
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
+updateSheetLayoutControls();
+sheetLayoutEl?.addEventListener("change", () => {
+  updateSheetLayoutControls();
+  refreshScanSheetCounts();
+});
+imagesPerSheetEl?.addEventListener("change", refreshScanSheetCounts);
 hideSubfolderPicker();
 applyGenerationMode();
 syncDerivedOutputPath();
