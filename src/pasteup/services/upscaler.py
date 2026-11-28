@@ -1,5 +1,10 @@
 """Upscaling: every image of a bundle made bigger, saved as PNG and as JPG.
 
+Images loose in a bundle are each saved in both formats. A bundle that keeps
+its formats in folders of their own ("PNG Files" beside "JPG Files") is copied
+folder by folder instead, each image in its own format, since it already has
+both.
+
 Lanczos resampling makes an image bigger without blocks or jagged edges, but
 it can't add detail the image doesn't have, so at 4x clip art comes out soft.
 Pillow premultiplies alpha as it resamples, so a cutout's edge doesn't pick
@@ -11,7 +16,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 from PIL import Image
 
@@ -20,8 +25,6 @@ from mullion import flatten_onto, open_path, validate_dpi
 logger = logging.getLogger(__name__)
 
 UPSCALE_FACTORS = (2, 3, 4)
-# Made inside the bundle's output folder, with a folder per format inside it.
-UPSCALED_FOLDER_NAME = "Upscaled"
 # As for pages (MAX_PAGE_MEGAPIXELS in routes/jobs.py): an image is held in
 # memory several times over while it is resampled and saved, and a 3000 px
 # image at 4x is already 144 MP.
@@ -35,15 +38,23 @@ class _TooLarge(Exception):
     pass
 
 
+# The formats an image is saved in: "png", "jpg" or both.
+BOTH_FORMATS = ("png", "jpg")
+
+
 @dataclass
 class UpscaleSummary:
     scale: int
     output_dir: Path
+    # Each image saved only in its own format, as from a bundle's format folders.
+    own_format: bool = False
     upscaled: list[str] = field(default_factory=list)
     output_files: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     too_large: list[str] = field(default_factory=list)
     same_name: list[str] = field(default_factory=list)
+    # Files saved, by format.
+    saved: dict[str, int] = field(default_factory=lambda: dict.fromkeys(BOTH_FORMATS, 0))
 
     @property
     def png_dir(self) -> Path:
@@ -55,7 +66,11 @@ class UpscaleSummary:
 
     @property
     def user_message(self) -> str:
-        parts = [f"Upscaled {len(self.upscaled)} image(s) {self.scale}x, each saved as PNG and JPG."]
+        if self.own_format:
+            counts = " and ".join(f"{count} {image_format.upper()}" for image_format, count in self.saved.items() if count)
+            parts = [f"Upscaled {len(self.upscaled)} image(s) {self.scale}x, each in its own format{f': {counts}' if counts else ''}."]
+        else:
+            parts = [f"Upscaled {len(self.upscaled)} image(s) {self.scale}x, each saved as PNG and JPG."]
         if self.unreadable:
             parts.append(f"Skipped {len(self.unreadable)} unreadable file(s).")
         if self.too_large:
@@ -63,7 +78,12 @@ class UpscaleSummary:
                 f"Left out {len(self.too_large)} image(s) that would pass {MAX_UPSCALED_MEGAPIXELS} MP "
                 f"at {self.scale}x: {', '.join(self.too_large)}."
             )
-        if self.same_name:
+        if self.same_name and self.own_format:
+            parts.append(
+                f"Left out {len(self.same_name)} file(s) named like another image of the same format, "
+                f"which would have been saved over it: {', '.join(self.same_name)}."
+            )
+        elif self.same_name:
             parts.append(
                 f"Left out {len(self.same_name)} file(s) named like an image in another format, "
                 f"which gave both formats: {', '.join(self.same_name)}."
@@ -85,21 +105,58 @@ def upscale_images(
     The PNG keeps any transparency; the JPG is flattened onto white.
     ``report(done, total)`` is called before the first image and after each.
     """
-    if scale not in UPSCALE_FACTORS:
-        raise ValueError(f"Scale must be one of {', '.join(map(str, UPSCALE_FACTORS))}.")
-    resolved_dpi = validate_dpi(dpi)
-
+    resolved_dpi = _check_settings(scale, dpi)
     summary = UpscaleSummary(scale=scale, output_dir=output_dir)
     sources, summary.same_name = _one_file_per_name(image_paths)
+    return _upscale_all([(path, BOTH_FORMATS) for path in sources], summary, resolved_dpi, report)
+
+
+def upscale_format_folders(
+    images_by_format: Mapping[str, Sequence[Path]],
+    output_dir: Path,
+    *,
+    scale: int,
+    dpi: int,
+    report: Callable[[int, int], None] | None = None,
+) -> UpscaleSummary:
+    """Upscale a bundle's format folders, each image into the folder of its
+    folder's format: ``images_by_format["png"]`` into ``output_dir``/PNG as
+    PNGs, ``images_by_format["jpg"]`` into ``output_dir``/JPG as JPGs.
+    """
+    resolved_dpi = _check_settings(scale, dpi)
+    summary = UpscaleSummary(scale=scale, output_dir=output_dir, own_format=True)
+    plan: list[tuple[Path, tuple[str, ...]]] = []
+    for image_format, paths in images_by_format.items():
+        if image_format not in BOTH_FORMATS:
+            raise ValueError(f"Unknown format folder: {image_format}")
+        sources, same_name = _one_file_per_name(paths)
+        summary.same_name.extend(same_name)
+        plan.extend((path, (image_format,)) for path in sources)
+    return _upscale_all(plan, summary, resolved_dpi, report)
+
+
+def _check_settings(scale: int, dpi: int) -> int:
+    if scale not in UPSCALE_FACTORS:
+        raise ValueError(f"Scale must be one of {', '.join(map(str, UPSCALE_FACTORS))}.")
+    return validate_dpi(dpi)
+
+
+def _upscale_all(
+    plan: Sequence[tuple[Path, tuple[str, ...]]],
+    summary: UpscaleSummary,
+    dpi: int,
+    report: Callable[[int, int], None] | None,
+) -> UpscaleSummary:
     report = report or _ignore_progress
-    report(0, len(sources))
-    for done, path in enumerate(sources, start=1):
-        _upscale_one(path, summary, scale, resolved_dpi)
-        report(done, len(sources))
+    report(0, len(plan))
+    for done, (path, formats) in enumerate(plan, start=1):
+        _upscale_one(path, formats, summary, dpi)
+        report(done, len(plan))
     return summary
 
 
-def _upscale_one(path: Path, summary: UpscaleSummary, scale: int, dpi: int) -> None:
+def _upscale_one(path: Path, formats: tuple[str, ...], summary: UpscaleSummary, dpi: int) -> None:
+    scale = summary.scale
     try:
         upscaled = _upscale(path, scale)
     except _TooLarge:
@@ -110,7 +167,7 @@ def _upscale_one(path: Path, summary: UpscaleSummary, scale: int, dpi: int) -> N
         logger.warning("Skipping unreadable image '%s': %s", path, exc)
         return
 
-    summary.output_files.extend(_save_both_formats(upscaled, summary, path.stem, dpi))
+    summary.output_files.extend(_save(upscaled, summary, path.stem, dpi, formats))
     summary.upscaled.append(path.name)
 
 
@@ -156,16 +213,22 @@ def _upscale(path: Path, scale: int) -> Image.Image:
     return image.resize((image.width * scale, image.height * scale), Image.Resampling.LANCZOS)
 
 
-def _save_both_formats(image: Image.Image, summary: UpscaleSummary, stem: str, dpi: int) -> list[str]:
-    summary.png_dir.mkdir(parents=True, exist_ok=True)
-    summary.jpg_dir.mkdir(parents=True, exist_ok=True)
-    png_path = summary.png_dir / f"{stem}.png"
-    jpg_path = summary.jpg_dir / f"{stem}.jpg"
-
-    # Not optimize=True, as the exporter's pages are: on a 4x upscale it
-    # tripled the time for a file no smaller.
-    image.save(png_path, format="PNG", compress_level=6, dpi=(dpi, dpi))
-    # JPEG has no transparency; the same settings as exported pages.
-    jpg_image = image if image.mode == "RGB" else flatten_onto(image)
-    jpg_image.save(jpg_path, format="JPEG", quality=95, optimize=True, subsampling=0, dpi=(dpi, dpi))
-    return [str(png_path), str(jpg_path)]
+def _save(image: Image.Image, summary: UpscaleSummary, stem: str, dpi: int, formats: tuple[str, ...]) -> list[str]:
+    written: list[str] = []
+    if "png" in formats:
+        summary.png_dir.mkdir(parents=True, exist_ok=True)
+        png_path = summary.png_dir / f"{stem}.png"
+        # Not optimize=True, as the exporter's pages are: on a 4x upscale it
+        # tripled the time for a file no smaller.
+        image.save(png_path, format="PNG", compress_level=6, dpi=(dpi, dpi))
+        written.append(str(png_path))
+    if "jpg" in formats:
+        summary.jpg_dir.mkdir(parents=True, exist_ok=True)
+        jpg_path = summary.jpg_dir / f"{stem}.jpg"
+        # JPEG has no transparency; the same settings as exported pages.
+        jpg_image = image if image.mode == "RGB" else flatten_onto(image)
+        jpg_image.save(jpg_path, format="JPEG", quality=95, optimize=True, subsampling=0, dpi=(dpi, dpi))
+        written.append(str(jpg_path))
+    for image_format in formats:
+        summary.saved[image_format] += 1
+    return written

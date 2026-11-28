@@ -113,15 +113,15 @@ def test_progress_names_the_bundle_and_counts_its_images(
     parent = tmp_path / "clip-art"
     picks = _bundles(parent, {"A bundle": 2, "Floral bundle": 3, "Moths": 1})
     paused, resume = threading.Event(), threading.Event()
-    save = upscaler._save_both_formats
+    save = upscaler._save
 
-    def save_pausing_once(image, summary, stem, dpi):
+    def save_pausing_once(image, summary, stem, dpi, formats):
         if "Floral bundle" in str(summary.output_dir) and stem == "art_01" and not resume.is_set():
             paused.set()
             assert resume.wait(10)
-        return save(image, summary, stem, dpi)
+        return save(image, summary, stem, dpi, formats)
 
-    monkeypatch.setattr(upscaler, "_save_both_formats", save_pausing_once)
+    monkeypatch.setattr(upscaler, "_save", save_pausing_once)
 
     started = _start("upscale-images-batch", _batch(parent, tmp_path / "out", picks, scale=2))
     try:
@@ -163,14 +163,14 @@ def test_only_one_run_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     parent = tmp_path / "clip-art"
     picks = _bundles(parent, {"A bundle": 1, "Floral bundle": 1})
     started_saving, resume = threading.Event(), threading.Event()
-    save = upscaler._save_both_formats
+    save = upscaler._save
 
     def save_slowly(*args):
         started_saving.set()
         assert resume.wait(10)
         return save(*args)
 
-    monkeypatch.setattr(upscaler, "_save_both_formats", save_slowly)
+    monkeypatch.setattr(upscaler, "_save", save_slowly)
 
     first = _start("upscale-images-batch", _batch(parent, tmp_path / "out", picks, scale=2))
     try:

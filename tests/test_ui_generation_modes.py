@@ -63,9 +63,9 @@ def test_app_js_checks_every_listed_bundle_after_a_batch_scan() -> None:
 
     assert 'generationState.selectedBatchFolders = generationState.mode === "batch" && selectedBatchFolders.length === 0' in script
     assert 'if (generationState.mode === "batch" && hasSelectedBatchFolders()) {\n    await validateSelectedBatchFolders();' in script
-    # Both ways of picking a folder, scanning a typed path and choosing one in
-    # the folder browser, go on to check the bundles.
-    assert script.count("await runExclusive(scanFolderAndCheckBundles);") == 2
+    # Scanning a typed path, choosing a folder in the folder browser, and
+    # choosing another "Saves to" all go on to check the bundles.
+    assert script.count("await runExclusive(scanFolderAndCheckBundles);") == 3
 
 
 def test_app_js_scans_the_folder_picked_inside_a_single_bundle_folder() -> None:
@@ -86,6 +86,40 @@ def test_index_offers_a_folder_browser_beside_the_folder_field() -> None:
     assert 'button id="folder-browser-choose" class="primary-button" type="button">Use this folder</button>' in normalized
 
 
+def test_index_lets_saves_to_be_typed_or_browsed() -> None:
+    """It used to be read-only: always a ---Created--- folder beside the one scanned (#23)."""
+    html = INDEX_TEMPLATE.read_text()
+    field = html[html.index('<input id="output-folder"') :]
+    field = field[: field.index("/>")]
+
+    assert "readonly" not in field
+    assert 'aria-labelledby="browse-output-button output-folder-label"' in html
+
+
+def test_app_js_remembers_saves_to_for_the_folder_scanned() -> None:
+    script = APP_JS.read_text()
+
+    assert "outputFolderEl.value = rememberedOutputFor(sourceFolderPath) || buildDerivedOutputPath(sourceFolderPath);" in script
+    assert "const key = `${generationState.mode}:${sourceFolderPath}`;" in script
+    # Only a folder other than the default is remembered, and storage that is
+    # turned off doesn't break the page.
+    assert "if (outputPath && outputPath !== buildDerivedOutputPath(sourceFolderPath)) {" in script
+    assert "localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));" in script
+    assert 'outputFolderEl?.addEventListener("change", applyChosenOutputFolder);' in script
+    assert 'browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));' in script
+    assert 'if (folderBrowserState.target === "output") {' in script
+    # A "Saves to" folder that isn't made yet is no problem to warn about.
+    assert 'const notMadeYet = folderBrowserState.target === "output" && listing.missing;' in script
+
+
+def test_app_js_leaves_saves_to_out_of_the_bundle_list() -> None:
+    """A -Done- folder inside the folder of bundles used to be listed, and ticked."""
+    script = APP_JS.read_text()
+
+    assert "output_folder_path: generationState.outputFolderAtScan || null," in script
+    assert "&& outputFolderEl.value.trim() !== generationState.outputFolderAtScan" in script
+
+
 def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
     script = APP_JS.read_text()
 
@@ -95,7 +129,7 @@ def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
     assert "if (requestId !== folderBrowserState.requestId) {\n    return;\n  }" in script
     assert "inputFolderEl.value = chosenPath;" in script
     # Disabled with the scan buttons while a job runs.
-    assert "[scanButton, batchScanButton, browseFolderButton].forEach((button) => {" in script
+    assert "[scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {" in script
 
 
 def test_index_offers_upscaling_as_an_output_of_its_own() -> None:

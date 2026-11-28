@@ -44,15 +44,17 @@ from mullion import (
     resolve_page_geometry,
 )
 from pasteup.services.folder_scanner import (
+    find_bundle_images,
     is_generated_output_folder,
-    is_ignored_folder,
+    list_bundle_folders,
+    list_format_folders,
     list_supported_image_paths,
     resolve_folder_path,
     scan_folder,
 )
 from pasteup.services.grid_composer import compose_image_grids
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
-from pasteup.services.upscaler import UPSCALED_FOLDER_NAME, upscale_images
+from pasteup.services.upscaler import upscale_format_folders, upscale_images
 from pasteup.services.video_exporter import build_preview_video
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -117,7 +119,10 @@ def health_check() -> dict[str, str]:
 @router.post("/scan-folder", response_model=ScanResponse)
 def scan_folder_job(payload: ScanRequest) -> ScanResponse:
     try:
-        scan_result = scan_folder(payload.folder_path)
+        scan_result = scan_folder(
+            payload.folder_path,
+            leave_out=Path(payload.output_folder_path) if payload.output_folder_path else None,
+        )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid folder path.") from exc
     except OSError as exc:
@@ -147,10 +152,7 @@ def scan_selected_batch_folders_job(
     if not parent_folder.exists() or not parent_folder.is_dir():
         raise HTTPException(status_code=400, detail=f"Invalid parent folder: {parent_folder}")
 
-    discovered_bundle_folders = _list_detected_bundle_folders(
-        parent_folder=parent_folder,
-        created_root_name=None,
-    )
+    discovered_bundle_folders = list_bundle_folders(parent_folder)
     bundle_folder_lookup = {str(path): path for path in discovered_bundle_folders}
     selected_bundle_folders = _resolve_selected_bundle_folders(
         parent_folder=parent_folder,
@@ -294,7 +296,7 @@ def start_upscaling_bundles(payload: BatchUpscaleRequest) -> RunStatus:
 def start_upscaling_one_bundle(payload: UpscaleRequest) -> RunStatus:
     """One bundle, which at 4x can take minutes too: progress counts its images."""
     try:
-        image_paths = _upscale_sources(payload.folder_path)
+        sources = _upscale_sources(payload.folder_path)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -306,7 +308,7 @@ def start_upscaling_one_bundle(payload: UpscaleRequest) -> RunStatus:
                 output_path=payload.output_path,
                 scale=payload.scale,
                 dpi=payload.dpi,
-                image_paths=image_paths,
+                sources=sources,
                 progress=progress,
             )
         except ValueError as exc:
@@ -364,10 +366,8 @@ def _plan_batch(
     if not parent_folder.exists() or not parent_folder.is_dir():
         raise HTTPException(status_code=400, detail=f"Invalid parent folder: {parent_folder}")
 
-    detected_bundles = _list_detected_bundle_folders(
-        parent_folder=parent_folder,
-        created_root_name=created_root.name,
-    )
+    # The output folder can sit inside the parent, as "-Done-" does; it is no bundle.
+    detected_bundles = list_bundle_folders(parent_folder, leave_out=created_root)
     if payload.selected_subfolders is None:
         bundles = detected_bundles
     else:
@@ -562,8 +562,18 @@ def _upscale_bundles(
     )
 
 
-def _upscale_sources(folder_path: str) -> list[Path]:
-    """The images to upscale in ``folder_path``.
+@dataclass(frozen=True, slots=True)
+class _UpscaleSources:
+    """A bundle's images to upscale: loose, or by format folder."""
+
+    loose: list[Path]
+    by_format: dict[str, list[Path]]
+
+
+def _upscale_sources(folder_path: str) -> _UpscaleSources:
+    """The images to upscale in ``folder_path``: those loose in it, each to
+    be saved as PNG and JPG, or else those of every format folder, each to be
+    saved in its folder's format.
 
     Raises ValueError, with a message for the user, when there are none.
     """
@@ -571,7 +581,17 @@ def _upscale_sources(folder_path: str) -> list[Path]:
         scan_result = scan_folder(folder_path)
         if not scan_result["valid"]:
             raise ValueError(str(scan_result["message"]))
-        return list_supported_image_paths(resolve_folder_path(folder_path))
+        folder = resolve_folder_path(folder_path)
+        loose = list_supported_image_paths(folder)
+        if loose:
+            return _UpscaleSources(loose=loose, by_format={})
+        return _UpscaleSources(
+            loose=[],
+            by_format={
+                image_format: [path for format_folder in folders for path in list_supported_image_paths(format_folder)]
+                for image_format, folders in list_format_folders(folder).items()
+            },
+        )
     except OSError as exc:
         raise ValueError(f"Unable to access folder: {exc}") from exc
 
@@ -582,26 +602,29 @@ def _upscale_single_folder(
     output_path: str,
     scale: int,
     dpi: int,
-    image_paths: list[Path] | None = None,
+    sources: _UpscaleSources | None = None,
     progress: Progress = NO_PROGRESS,
 ) -> UpscaleResponse:
-    """Upscale one folder's images, or ``image_paths`` when already listed,
-    into ``output_path``/Upscaled.
+    """Upscale one bundle's images, or ``sources`` when already listed, into
+    ``output_path``/PNG and /JPG.
 
     Raises ValueError, with a message for the user, when there is nothing to
     upscale or the files can't be saved.
     """
-    if image_paths is None:
-        image_paths = _upscale_sources(folder_path)
+    if sources is None:
+        sources = _upscale_sources(folder_path)
 
+    output_dir = Path(output_path).expanduser()
+    options = {
+        "scale": scale,
+        "dpi": dpi,
+        "report": lambda done, total: progress.step("Upscaling images", done, total),
+    }
     try:
-        summary = upscale_images(
-            image_paths,
-            Path(output_path).expanduser() / UPSCALED_FOLDER_NAME,
-            scale=scale,
-            dpi=dpi,
-            report=lambda done, total: progress.step("Upscaling images", done, total),
-        )
+        if sources.by_format:
+            summary = upscale_format_folders(sources.by_format, output_dir, **options)
+        else:
+            summary = upscale_images(sources.loose, output_dir, **options)
     except OSError as exc:
         raise ValueError(f"Couldn't save the upscaled images: {exc}") from exc
 
@@ -609,9 +632,11 @@ def _upscale_single_folder(
         success=bool(summary.upscaled),
         scale=scale,
         total_images=len(summary.upscaled),
+        own_format=summary.own_format,
         output_path=str(summary.output_dir),
-        png_folder=str(summary.png_dir),
-        jpg_folder=str(summary.jpg_dir),
+        # Blank for a format with nothing saved, as from a bundle with no JPG folder.
+        png_folder=str(summary.png_dir) if summary.saved["png"] else "",
+        jpg_folder=str(summary.jpg_dir) if summary.saved["jpg"] else "",
         output_files=summary.output_files,
         images_skipped=len(summary.unreadable),
         too_large_files=summary.too_large,
@@ -642,7 +667,7 @@ def _upscale_batch_result(
             folder_name=bundle_folder.name,
             success=False,
             total_images=0,
-            output_path=str(bundle_output / UPSCALED_FOLDER_NAME),
+            output_path=str(bundle_output),
             message=str(exc),
         )
 
@@ -738,7 +763,7 @@ def _generate_cover_collage_for_single_folder(
     if not input_folder.is_dir():
         return JSONResponse(status_code=400, content={"message": f"Path is not a folder: {input_folder}"})
 
-    image_paths = [str(path) for path in list_supported_image_paths(input_folder, recursive=True)]
+    image_paths = [str(path) for path in find_bundle_images(input_folder, recursive=True).paths]
     if not image_paths:
         return JSONResponse(
             status_code=400,
@@ -817,7 +842,7 @@ def _generate_for_single_folder(
         return _generation_error(output_path=output_path, message=str(scan_result["message"]))
 
     input_folder = Path(folder_path).expanduser()
-    image_paths = [str(path) for path in list_supported_image_paths(input_folder)]
+    image_paths = [str(path) for path in find_bundle_images(input_folder).paths]
 
     # Every path goes to the composer, which decides what to do with a trailing
     # remainder. Truncating here with build_image_batches would hide the
@@ -950,16 +975,3 @@ def _resolve_selected_bundle_folders(
 def _build_batch_bundle_output_path(*, created_root: Path, bundle_folder: Path) -> Path:
     """Mirror batch page-generation outputs under `<created root>/<source folder name>`."""
     return created_root / bundle_folder.name
-
-
-def _list_detected_bundle_folders(*, parent_folder: Path, created_root_name: str | None) -> list[Path]:
-    return sorted(
-        [
-            item.resolve(strict=False)
-            for item in parent_folder.iterdir()
-            if item.is_dir()
-            and item.name != created_root_name
-            and not is_ignored_folder(item)
-        ],
-        key=lambda path: (path.name.lower(), path.name),
-    )

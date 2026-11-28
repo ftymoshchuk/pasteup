@@ -102,6 +102,13 @@ class JobStatus(BaseModel):
 
 class ScanRequest(BaseModel):
     folder_path: str
+    output_folder_path: str | None = Field(
+        default=None,
+        description=(
+            "Where results will be saved. When it is inside the scanned folder, as a "
+            "'-Done-' folder can be, it is left out of the folders offered as bundles."
+        ),
+    )
 
 
 class ScanSubfolder(BaseModel):
@@ -116,6 +123,13 @@ class ScanResponse(BaseModel):
     estimated_pages: int
     available_subfolders: list[ScanSubfolder] = Field(default_factory=list)
     message: str
+    image_folders: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The format folders the images were found in, such as ['PNG Files'], when the "
+            "bundle keeps them there rather than loose. Empty for loose images."
+        ),
+    )
 
 
 class BrowseFolderRequest(BaseModel):
@@ -135,6 +149,10 @@ class BrowseFolderResponse(BaseModel):
     image_count: int = Field(description="Supported images directly inside, as the scan counts them.")
     places: list[FolderLink] = Field(description="Shortcuts: home, its standard folders, and drives on Windows.")
     message: str = Field(description="Why another folder was listed than the one asked for; empty otherwise.")
+    missing: bool = Field(
+        default=False,
+        description="True when the folder asked for doesn't exist, rather than couldn't be opened.",
+    )
 
 
 class SelectedBatchFolderValidationRequest(BaseModel):
@@ -360,10 +378,17 @@ class UpscaleRequest(UpscaleOptions):
 class UpscaleResponse(BaseModel):
     success: bool
     scale: int
-    total_images: int = Field(description="Images upscaled, each saved as PNG and as JPG.")
-    output_path: str = Field(description="The Upscaled folder, with a PNG and a JPG folder inside.")
-    png_folder: str
-    jpg_folder: str
+    total_images: int = Field(description="Images upscaled.")
+    own_format: bool = Field(
+        default=False,
+        description=(
+            "True when the bundle keeps its PNGs and JPGs in format folders, so each image "
+            "was saved only in its own format. False for loose images, each saved as PNG and JPG."
+        ),
+    )
+    output_path: str = Field(description="The output folder, with a PNG and a JPG folder inside.")
+    png_folder: str = Field(description="The PNG folder, or blank when no PNG was saved.")
+    jpg_folder: str = Field(description="The JPG folder, or blank when no JPG was saved.")
     output_files: list[str]
     images_skipped: int = Field(default=0, description="Files that could not be read as images.")
     too_large_files: list[str] = Field(

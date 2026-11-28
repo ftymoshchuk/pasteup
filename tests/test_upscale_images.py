@@ -41,7 +41,7 @@ def test_each_image_is_upscaled_into_a_png_and_a_jpg_folder(tmp_path: Path) -> N
 
     result = _upscale(source, output, scale=3)
 
-    upscaled = output / "Upscaled"
+    upscaled = output
     assert result["success"] is True
     assert result["total_images"] == 2
     assert result["output_path"] == str(upscaled)
@@ -65,7 +65,7 @@ def test_the_png_keeps_transparency_without_a_dark_fringe_and_the_jpg_goes_on_wh
 
     _upscale(source, tmp_path / "out", scale=4)
 
-    with Image.open(tmp_path / "out" / "Upscaled" / "PNG" / "cutout.png") as png:
+    with Image.open(tmp_path / "out" / "PNG" / "cutout.png") as png:
         assert png.mode == "RGBA"
         assert png.getpixel((0, 0))[3] == 0
         # Resampled without premultiplying, the square's edge would blend
@@ -73,7 +73,7 @@ def test_the_png_keeps_transparency_without_a_dark_fringe_and_the_jpg_goes_on_wh
         reds, alphas = png.getchannel("R").tobytes(), png.getchannel("A").tobytes()
         edge_reds = [red for red, alpha in zip(reds, alphas) if 128 <= alpha < 255]
         assert edge_reds and min(edge_reds) > 200
-    with Image.open(tmp_path / "out" / "Upscaled" / "JPG" / "cutout.jpg") as jpg:
+    with Image.open(tmp_path / "out" / "JPG" / "cutout.jpg") as jpg:
         assert jpg.mode == "RGB"
         assert jpg.getpixel((0, 0)) == (255, 255, 255)
 
@@ -85,7 +85,7 @@ def test_an_opaque_image_makes_a_png_without_an_alpha_channel(tmp_path: Path) ->
 
     _upscale(source, tmp_path / "out")
 
-    with Image.open(tmp_path / "out" / "Upscaled" / "PNG" / "photo.png") as png:
+    with Image.open(tmp_path / "out" / "PNG" / "photo.png") as png:
         assert png.mode == "RGB"
 
 
@@ -98,7 +98,7 @@ def test_a_phone_photo_is_upscaled_upright(tmp_path: Path) -> None:
 
     _upscale(source, tmp_path / "out")
 
-    with Image.open(tmp_path / "out" / "Upscaled" / "JPG" / "phone.jpg") as jpg:
+    with Image.open(tmp_path / "out" / "JPG" / "phone.jpg") as jpg:
         assert jpg.size == (60, 80)
 
 
@@ -113,7 +113,7 @@ def test_one_image_of_a_name_gives_both_formats(tmp_path: Path) -> None:
 
     assert result["total_images"] == 1
     assert result["same_name_files"] == ["Art.jpg"]
-    with Image.open(tmp_path / "out" / "Upscaled" / "PNG" / "art.png") as png:
+    with Image.open(tmp_path / "out" / "PNG" / "art.png") as png:
         assert png.mode == "RGBA"
     assert "Art.jpg" in result["message"]
 
@@ -129,7 +129,7 @@ def test_an_image_too_big_to_upscale_is_left_out(tmp_path: Path, monkeypatch: py
 
     assert result["total_images"] == 1
     assert result["too_large_files"] == ["big.png"]
-    assert not (tmp_path / "out" / "Upscaled" / "PNG" / "big.png").exists()
+    assert not (tmp_path / "out" / "PNG" / "big.png").exists()
 
 
 def test_an_image_too_big_even_to_open_is_left_out_before_it_is_decoded(
@@ -168,7 +168,7 @@ def test_upscaling_again_replaces_what_the_last_run_made(tmp_path: Path) -> None
     _upscale(source, tmp_path / "out", scale=2)
     _upscale(source, tmp_path / "out", scale=4)
 
-    png_folder = tmp_path / "out" / "Upscaled" / "PNG"
+    png_folder = tmp_path / "out" / "PNG"
     assert [path.name for path in png_folder.iterdir()] == ["photo.png"]
     with Image.open(png_folder / "photo.png") as png:
         assert png.size == (160, 120)
@@ -225,8 +225,8 @@ def test_many_bundles_are_each_upscaled_into_their_own_folder(tmp_path: Path) ->
     ]
     # What a bundle couldn't use is reported per bundle, as for one bundle.
     assert result["bundle_results"][1]["images_skipped"] == 1
-    assert (created_root / "bundle-a" / "Upscaled" / "JPG" / "art_1.jpg").exists()
-    assert (created_root / "bundle-b" / "Upscaled" / "PNG" / "art_0.png").exists()
+    assert (created_root / "bundle-a" / "JPG" / "art_1.jpg").exists()
+    assert (created_root / "bundle-b" / "PNG" / "art_0.png").exists()
 
 
 def test_many_bundles_refuses_a_folder_outside_the_parent(tmp_path: Path) -> None:
