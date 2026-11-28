@@ -7,6 +7,14 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Making images for many bundles, or upscaling, now shows how far it has got:
+  which bundle it's on, how many are left, how many of a bundle's images are
+  upscaled, and how long it has taken, where it used to say only "Working…"
+  until the end. Reloading the page keeps showing it. If Pasteup is stopped
+  part way, the page says so instead of waiting forever.
+  (`POST /api/jobs/runs/...`, `GET /api/jobs/runs/{run_id}`)
+
 ## [0.2.0] - 2026-10-16
 
 ### Added
