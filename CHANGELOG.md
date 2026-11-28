@@ -7,6 +7,12 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The **Upscaled images** tile said results go in an `Upscaled` folder, which
+  0.3.0 dropped, and that every image is saved as both PNG and JPG. It now
+  says a bundle with its own PNG and JPG folders keeps each image in its
+  format, and only loose images are saved as both.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
