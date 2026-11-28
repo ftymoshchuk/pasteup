@@ -1,0 +1,43 @@
+# Version updates. Nothing else moves a pin: the workflows name each action by
+# commit, and pyproject.toml pins with ~=. Each update arrives as a pull request
+# that must pass ci-passed, so a breaking bump shows up as red CI rather than
+# in a release.
+#
+# Security updates are separate (Settings > Code security) and skip the
+# cooldowns below: a fix for a known vulnerability is proposed at once.
+version: 2
+updates:
+  # Every workflow in .github/workflows. Dependabot rewrites a pinned commit
+  # and the `# vX.Y.Z` comment beside it together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A release must be a week old before it is proposed, so one that is pulled
+    # or found compromised in its first days never reaches a pull request.
+    cooldown:
+      default-days: 7
+    groups:
+      # One pull request for all of them: checkout and setup-python appear in
+      # both workflows, and the release-only actions move rarely.
+      actions:
+        patterns: ["*"]
+
+  # [project] dependencies and the dev extra in pyproject.toml.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    # ~= already takes bug-fix releases at install time, so propose only what a
+    # pin keeps out, such as a new minor of a 0.x package (fastapi 0.144).
+    # Stated rather than left to `auto`, which widens the range instead for
+    # anything it takes to be a library, keeping the old version allowed.
+    versioning-strategy: increase-if-necessary
+    cooldown:
+      default-days: 7
+    groups:
+      # The dev extra ships to nobody, so its tools share one pull request.
+      # Each runtime dependency gets its own, so a bump that breaks something
+      # is the only change in its pull request.
+      dev-tools:
+        patterns: ["pytest", "httpx2", "ruff"]
