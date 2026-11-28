@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.cover_collage import CoverCollageFittingMode, CoverCollageTemplate
@@ -504,3 +504,32 @@ class BatchGenerationResponse(BaseModel):
     bundle_results: list[BatchBundleResult]
     created_output_root_path: str
     message: str
+
+
+class RunStatus(BaseModel):
+    """A job started under /api/jobs/runs, as it stands.
+
+    Once ``status`` is "done", ``result`` is the response the same request gets
+    from the endpoint without /runs. "failed" means the run itself stopped, with
+    ``error`` saying why; a bundle that fails inside a batch is reported in the
+    result, as it is there.
+    """
+
+    run_id: str
+    kind: Literal["sheets", "cover", "upscale"]
+    # False for a single bundle, whose progress is its images.
+    batch: bool
+    status: Literal["running", "done", "failed"]
+    bundles_total: int
+    bundles_done: int
+    # The bundle being worked on, counted from 1, while the run is going.
+    bundle_number: int | None = None
+    bundle_name: str | None = None
+    # What that bundle is doing, such as "Upscaling images", and how many of
+    # its items are done, when they are counted.
+    step: str | None = None
+    step_done: int | None = None
+    step_total: int | None = None
+    elapsed_seconds: float
+    result: dict[str, Any] | None = None
+    error: str | None = None

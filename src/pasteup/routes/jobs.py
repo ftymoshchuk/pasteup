@@ -2,10 +2,11 @@ import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
 
 from pasteup import __version__
 from pasteup.models.schemas import (
@@ -24,6 +25,7 @@ from pasteup.models.schemas import (
     CoverCollageResponse,
     GenerationRequest,
     GenerationResponse,
+    RunStatus,
     ScanRequest,
     ScanResponse,
     SelectedBatchFolderScanResult,
@@ -49,6 +51,7 @@ from pasteup.services.folder_scanner import (
     scan_folder,
 )
 from pasteup.services.grid_composer import compose_image_grids
+from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
 from pasteup.services.upscaler import UPSCALED_FOLDER_NAME, upscale_images
 from pasteup.services.video_exporter import build_preview_video
 
@@ -237,39 +240,191 @@ def generate_cover_collage_job(payload: CoverCollageGenerationRequest) -> CoverC
 def generate_cover_collage_batch_job(
     payload: BatchCoverCollageGenerationRequest,
 ) -> BatchCoverCollageGenerationResponse:
+    return _make_covers_for_bundles(payload, _plan_batch(payload))
+
+
+@router.post("/generate-all-folders", response_model=BatchGenerationResponse)
+def generate_all_folders_job(payload: BatchGenerationRequest) -> BatchGenerationResponse:
+    return _make_sheets_for_bundles(payload, _plan_batch(payload))
+
+
+@router.post("/upscale-images", response_model=UpscaleResponse)
+def upscale_images_job(payload: UpscaleRequest) -> UpscaleResponse:
+    try:
+        return _upscale_single_folder(
+            folder_path=payload.folder_path,
+            output_path=payload.output_path,
+            scale=payload.scale,
+            dpi=payload.dpi,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/upscale-images-batch", response_model=BatchUpscaleResponse)
+def upscale_images_batch_job(payload: BatchUpscaleRequest) -> BatchUpscaleResponse:
+    return _upscale_bundles(payload, _plan_batch(payload))
+
+
+# The same jobs, started in the background so the page can show progress (see
+# services/runs.py). Each takes the request its counterpart above takes and
+# checks it the same way before starting, so a bad request is still a 400.
+# Once a run is done, its `result` is what the counterpart would have answered.
+
+
+@router.post("/runs/generate-all-folders", status_code=202, response_model=RunStatus)
+def start_sheets_for_bundles(payload: BatchGenerationRequest) -> RunStatus:
+    plan = _plan_batch(payload)
+    return _start_run("sheets", plan, lambda progress: _make_sheets_for_bundles(payload, plan, progress))
+
+
+@router.post("/runs/generate-cover-collage-batch", status_code=202, response_model=RunStatus)
+def start_covers_for_bundles(payload: BatchCoverCollageGenerationRequest) -> RunStatus:
+    plan = _plan_batch(payload)
+    return _start_run("cover", plan, lambda progress: _make_covers_for_bundles(payload, plan, progress))
+
+
+@router.post("/runs/upscale-images-batch", status_code=202, response_model=RunStatus)
+def start_upscaling_bundles(payload: BatchUpscaleRequest) -> RunStatus:
+    plan = _plan_batch(payload)
+    return _start_run("upscale", plan, lambda progress: _upscale_bundles(payload, plan, progress))
+
+
+@router.post("/runs/upscale-images", status_code=202, response_model=RunStatus)
+def start_upscaling_one_bundle(payload: UpscaleRequest) -> RunStatus:
+    """One bundle, which at 4x can take minutes too: progress counts its images."""
+    try:
+        image_paths = _upscale_sources(payload.folder_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def work(progress: Progress) -> UpscaleResponse:
+        progress.bundle(1, resolve_folder_path(payload.folder_path).name)
+        try:
+            return _upscale_single_folder(
+                folder_path=payload.folder_path,
+                output_path=payload.output_path,
+                scale=payload.scale,
+                dpi=payload.dpi,
+                image_paths=image_paths,
+                progress=progress,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _start_run("upscale", None, work)
+
+
+@router.get(
+    "/runs/latest",
+    response_model=RunStatus,
+    responses={204: {"description": "Nothing has been started since Pasteup started."}},
+)
+def latest_run() -> RunStatus | Response:
+    """The run started last: the one going, if any. The page asks on loading, so
+    a reload while a batch runs goes back to showing its progress."""
+    run = runs.latest()
+    if run is None:
+        # Not a 404: the page asks on every load, and browsers log a 404 as an error.
+        return Response(status_code=204)
+    return RunStatus(**run.snapshot())
+
+
+@router.get("/runs/{run_id}", response_model=RunStatus)
+def run_status(run_id: str) -> RunStatus:
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "Pasteup has no record of this run. Runs are forgotten when Pasteup stops, "
+                "so if it was restarted, this one stopped part way."
+            ),
+        )
+    return RunStatus(**run.snapshot())
+
+
+@dataclass(frozen=True, slots=True)
+class _BatchPlan:
+    """The bundles a batch request picked, checked before any work starts."""
+
+    created_root: Path
+    detected_bundles: list[Path]
+    bundles: list[Path]
+
+
+def _plan_batch(
+    payload: BatchGenerationRequest | BatchCoverCollageGenerationRequest | BatchUpscaleRequest,
+) -> _BatchPlan:
+    """Raises HTTPException (400) for a parent that isn't a folder, or a pick
+    that isn't one of its bundles. No pick at all means every bundle."""
     parent_folder = resolve_folder_path(payload.parent_folder_path)
     created_root = Path(payload.created_output_root_path).expanduser()
 
     if not parent_folder.exists() or not parent_folder.is_dir():
         raise HTTPException(status_code=400, detail=f"Invalid parent folder: {parent_folder}")
 
-    discovered_bundle_folders = _list_detected_bundle_folders(
+    detected_bundles = _list_detected_bundle_folders(
         parent_folder=parent_folder,
         created_root_name=created_root.name,
     )
-    bundle_folder_lookup = {str(path): path for path in discovered_bundle_folders}
-    bundle_folders = _resolve_selected_bundle_folders(
-        parent_folder=parent_folder,
-        selected_subfolders=payload.selected_subfolders,
-        bundle_folder_lookup=bundle_folder_lookup,
-    )
-
-    total_detected_folders = len(discovered_bundle_folders)
-    selected_folders = len(bundle_folders)
-
-    bundle_results = [
-        _generate_cover_collage_batch_result(
-            bundle_folder=bundle_folder,
-            created_root=created_root,
-            page_width=payload.page_width,
-            page_height=payload.page_height,
-            export_format=payload.format,
-            collage_template=payload.collage_template,
-            image_fit=payload.image_fit,
-            options=_OutputOptions.from_payload(payload),
+    if payload.selected_subfolders is None:
+        bundles = detected_bundles
+    else:
+        bundles = _resolve_selected_bundle_folders(
+            parent_folder=parent_folder,
+            selected_subfolders=payload.selected_subfolders,
+            bundle_folder_lookup={str(path): path for path in detected_bundles},
         )
-        for bundle_folder in bundle_folders
-    ]
+    return _BatchPlan(created_root=created_root, detected_bundles=detected_bundles, bundles=bundles)
+
+
+def _start_run(kind: RunKind, plan: _BatchPlan | None, work: Callable[[Progress], BaseModel]) -> RunStatus:
+    """Start ``work`` in the background: for each bundle of ``plan``, or for
+    the one bundle a single-folder request names when there is no plan."""
+    try:
+        run = runs.start(
+            kind=kind,
+            batch=plan is not None,
+            bundles_total=len(plan.bundles) if plan is not None else 1,
+            work=work,
+        )
+    except RunAlreadyGoing as exc:
+        going = exc.run.snapshot()
+        where = f", bundle {going['bundle_number']} of {going['bundles_total']}" if going["batch"] and going["bundle_number"] else ""
+        raise HTTPException(
+            status_code=409,
+            detail=f"Pasteup is still making {_RUN_OUTPUTS[going['kind']]}{where}. Try again once it has finished.",
+        ) from exc
+    return RunStatus(**run.snapshot())
+
+
+_RUN_OUTPUTS: dict[str, str] = {"sheets": "preview sheets", "cover": "covers", "upscale": "upscaled images"}
+
+
+def _make_covers_for_bundles(
+    payload: BatchCoverCollageGenerationRequest,
+    plan: _BatchPlan,
+    progress: Progress = NO_PROGRESS,
+) -> BatchCoverCollageGenerationResponse:
+    total_detected_folders = len(plan.detected_bundles)
+    selected_folders = len(plan.bundles)
+
+    bundle_results: list[BatchCoverCollageResult] = []
+    for number, bundle_folder in enumerate(plan.bundles, start=1):
+        progress.bundle(number, bundle_folder.name)
+        bundle_results.append(
+            _generate_cover_collage_batch_result(
+                bundle_folder=bundle_folder,
+                created_root=plan.created_root,
+                page_width=payload.page_width,
+                page_height=payload.page_height,
+                export_format=payload.format,
+                collage_template=payload.collage_template,
+                image_fit=payload.image_fit,
+                options=_OutputOptions.from_payload(payload),
+            )
+        )
     generated_folders = sum(1 for result in bundle_results if result.success and result.pages_generated > 0)
 
     return BatchCoverCollageGenerationResponse(
@@ -279,7 +434,7 @@ def generate_cover_collage_batch_job(
         total_detected_folders=total_detected_folders,
         selected_folders=selected_folders,
         bundle_results=bundle_results,
-        created_output_root_path=str(created_root),
+        created_output_root_path=str(plan.created_root),
         message=(
             f"Detected {total_detected_folders} eligible folder(s) under the parent. "
             f"Processed {selected_folders} selected folder(s). "
@@ -288,36 +443,20 @@ def generate_cover_collage_batch_job(
     )
 
 
-@router.post("/generate-all-folders", response_model=BatchGenerationResponse)
-def generate_all_folders_job(payload: BatchGenerationRequest) -> BatchGenerationResponse:
-    parent_folder = resolve_folder_path(payload.parent_folder_path)
-    created_root = Path(payload.created_output_root_path).expanduser()
-
-    if not parent_folder.exists() or not parent_folder.is_dir():
-        raise HTTPException(status_code=400, detail=f"Invalid parent folder: {parent_folder}")
-
-    discovered_bundle_folders = _list_detected_bundle_folders(
-        parent_folder=parent_folder,
-        created_root_name=created_root.name,
-    )
-    bundle_folder_lookup = {str(path): path for path in discovered_bundle_folders}
-
-    if payload.selected_subfolders is None:
-        bundle_folders = discovered_bundle_folders
-    else:
-        bundle_folders = _resolve_selected_bundle_folders(
-            parent_folder=parent_folder,
-            selected_subfolders=payload.selected_subfolders,
-            bundle_folder_lookup=bundle_folder_lookup,
-        )
-
-    total_detected_folders = len(discovered_bundle_folders)
-    selected_folders = len(bundle_folders)
+def _make_sheets_for_bundles(
+    payload: BatchGenerationRequest,
+    plan: _BatchPlan,
+    progress: Progress = NO_PROGRESS,
+) -> BatchGenerationResponse:
+    created_root = plan.created_root
+    total_detected_folders = len(plan.detected_bundles)
+    selected_folders = len(plan.bundles)
 
     bundle_results: list[BatchBundleResult] = []
     generated_folders = 0
 
-    for bundle_folder in bundle_folders:
+    for number, bundle_folder in enumerate(plan.bundles, start=1):
+        progress.bundle(number, bundle_folder.name)
         bundle_output = _build_batch_bundle_output_path(
             created_root=created_root,
             bundle_folder=bundle_folder,
@@ -336,6 +475,7 @@ def generate_all_folders_job(payload: BatchGenerationRequest) -> BatchGeneration
             video_filename=payload.video_filename,
             include_partial_page=payload.include_partial_page,
             options=_OutputOptions.from_payload(payload),
+            progress=progress,
         )
 
         if isinstance(generation_response, JSONResponse):
@@ -386,78 +526,73 @@ def generate_all_folders_job(payload: BatchGenerationRequest) -> BatchGeneration
     )
 
 
-@router.post("/upscale-images", response_model=UpscaleResponse)
-def upscale_images_job(payload: UpscaleRequest) -> UpscaleResponse:
-    try:
-        return _upscale_single_folder(
-            folder_path=payload.folder_path,
-            output_path=payload.output_path,
-            scale=payload.scale,
-            dpi=payload.dpi,
+def _upscale_bundles(
+    payload: BatchUpscaleRequest,
+    plan: _BatchPlan,
+    progress: Progress = NO_PROGRESS,
+) -> BatchUpscaleResponse:
+    bundle_results: list[BatchUpscaleResult] = []
+    for number, bundle_folder in enumerate(plan.bundles, start=1):
+        progress.bundle(number, bundle_folder.name)
+        bundle_results.append(
+            _upscale_batch_result(
+                bundle_folder=bundle_folder,
+                created_root=plan.created_root,
+                scale=payload.scale,
+                dpi=payload.dpi,
+                progress=progress,
+            )
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/upscale-images-batch", response_model=BatchUpscaleResponse)
-def upscale_images_batch_job(payload: BatchUpscaleRequest) -> BatchUpscaleResponse:
-    parent_folder = resolve_folder_path(payload.parent_folder_path)
-    created_root = Path(payload.created_output_root_path).expanduser()
-
-    if not parent_folder.exists() or not parent_folder.is_dir():
-        raise HTTPException(status_code=400, detail=f"Invalid parent folder: {parent_folder}")
-
-    discovered_bundle_folders = _list_detected_bundle_folders(
-        parent_folder=parent_folder,
-        created_root_name=created_root.name,
-    )
-    bundle_folders = _resolve_selected_bundle_folders(
-        parent_folder=parent_folder,
-        selected_subfolders=payload.selected_subfolders,
-        bundle_folder_lookup={str(path): path for path in discovered_bundle_folders},
-    )
-
-    bundle_results = [
-        _upscale_batch_result(
-            bundle_folder=bundle_folder,
-            created_root=created_root,
-            scale=payload.scale,
-            dpi=payload.dpi,
-        )
-        for bundle_folder in bundle_folders
-    ]
     generated_folders = sum(1 for result in bundle_results if result.total_images > 0)
 
     return BatchUpscaleResponse(
         success=True,
         scale=payload.scale,
-        processed_folders=len(bundle_folders),
+        processed_folders=len(plan.bundles),
         generated_folders=generated_folders,
-        total_detected_folders=len(discovered_bundle_folders),
-        selected_folders=len(bundle_folders),
+        total_detected_folders=len(plan.detected_bundles),
+        selected_folders=len(plan.bundles),
         bundle_results=bundle_results,
-        created_output_root_path=str(created_root),
+        created_output_root_path=str(plan.created_root),
         message=(
-            f"Detected {len(discovered_bundle_folders)} eligible folder(s) under the parent. "
-            f"Processed {len(bundle_folders)} selected folder(s). "
+            f"Detected {len(plan.detected_bundles)} eligible folder(s) under the parent. "
+            f"Processed {len(plan.bundles)} selected folder(s). "
             f"Upscaled images for {generated_folders} folder(s)."
         ),
     )
 
 
-def _upscale_single_folder(*, folder_path: str, output_path: str, scale: int, dpi: int) -> UpscaleResponse:
-    """Upscale one folder's images into ``output_path``/Upscaled.
+def _upscale_sources(folder_path: str) -> list[Path]:
+    """The images to upscale in ``folder_path``.
 
-    Raises ValueError, with a message for the user, when there is nothing to
-    upscale or the files can't be saved.
+    Raises ValueError, with a message for the user, when there are none.
     """
     try:
         scan_result = scan_folder(folder_path)
         if not scan_result["valid"]:
             raise ValueError(str(scan_result["message"]))
-        image_paths = list_supported_image_paths(resolve_folder_path(folder_path))
+        return list_supported_image_paths(resolve_folder_path(folder_path))
     except OSError as exc:
         raise ValueError(f"Unable to access folder: {exc}") from exc
+
+
+def _upscale_single_folder(
+    *,
+    folder_path: str,
+    output_path: str,
+    scale: int,
+    dpi: int,
+    image_paths: list[Path] | None = None,
+    progress: Progress = NO_PROGRESS,
+) -> UpscaleResponse:
+    """Upscale one folder's images, or ``image_paths`` when already listed,
+    into ``output_path``/Upscaled.
+
+    Raises ValueError, with a message for the user, when there is nothing to
+    upscale or the files can't be saved.
+    """
+    if image_paths is None:
+        image_paths = _upscale_sources(folder_path)
 
     try:
         summary = upscale_images(
@@ -465,6 +600,7 @@ def _upscale_single_folder(*, folder_path: str, output_path: str, scale: int, dp
             Path(output_path).expanduser() / UPSCALED_FOLDER_NAME,
             scale=scale,
             dpi=dpi,
+            report=lambda done, total: progress.step("Upscaling images", done, total),
         )
     except OSError as exc:
         raise ValueError(f"Couldn't save the upscaled images: {exc}") from exc
@@ -484,7 +620,14 @@ def _upscale_single_folder(*, folder_path: str, output_path: str, scale: int, dp
     )
 
 
-def _upscale_batch_result(*, bundle_folder: Path, created_root: Path, scale: int, dpi: int) -> BatchUpscaleResult:
+def _upscale_batch_result(
+    *,
+    bundle_folder: Path,
+    created_root: Path,
+    scale: int,
+    dpi: int,
+    progress: Progress = NO_PROGRESS,
+) -> BatchUpscaleResult:
     bundle_output = _build_batch_bundle_output_path(created_root=created_root, bundle_folder=bundle_folder)
     try:
         response = _upscale_single_folder(
@@ -492,6 +635,7 @@ def _upscale_batch_result(*, bundle_folder: Path, created_root: Path, scale: int
             output_path=str(bundle_output),
             scale=scale,
             dpi=dpi,
+            progress=progress,
         )
     except ValueError as exc:
         return BatchUpscaleResult(
@@ -660,6 +804,7 @@ def _generate_for_single_folder(
     video_filename: str = "preview.mp4",
     include_partial_page: bool = False,
     options: _OutputOptions | None = None,
+    progress: Progress = NO_PROGRESS,
 ):
     resolved_options = options or _OutputOptions()
     try:
@@ -700,6 +845,7 @@ def _generate_for_single_folder(
     video_created = False
     video_status_message: str | None = None
     if create_video and output_files:
+        progress.step("Making the preview video")
         requested_video_path = str((Path(output_path).expanduser() / video_filename).resolve())
         try:
             video_file = build_preview_video(

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from PIL import Image
 
@@ -71,11 +71,19 @@ class UpscaleSummary:
         return " ".join(parts)
 
 
-def upscale_images(image_paths: Sequence[Path], output_dir: Path, *, scale: int, dpi: int) -> UpscaleSummary:
+def upscale_images(
+    image_paths: Sequence[Path],
+    output_dir: Path,
+    *,
+    scale: int,
+    dpi: int,
+    report: Callable[[int, int], None] | None = None,
+) -> UpscaleSummary:
     """Upscale each image ``scale`` times into ``output_dir``/PNG and /JPG.
 
     A file keeps its name, so upscaling again replaces what the last run made.
     The PNG keeps any transparency; the JPG is flattened onto white.
+    ``report(done, total)`` is called before the first image and after each.
     """
     if scale not in UPSCALE_FACTORS:
         raise ValueError(f"Scale must be one of {', '.join(map(str, UPSCALE_FACTORS))}.")
@@ -83,20 +91,31 @@ def upscale_images(image_paths: Sequence[Path], output_dir: Path, *, scale: int,
 
     summary = UpscaleSummary(scale=scale, output_dir=output_dir)
     sources, summary.same_name = _one_file_per_name(image_paths)
-    for path in sources:
-        try:
-            upscaled = _upscale(path, scale)
-        except _TooLarge:
-            summary.too_large.append(path.name)
-            continue
-        except (OSError, ValueError) as exc:
-            summary.unreadable.append(path.name)
-            logger.warning("Skipping unreadable image '%s': %s", path, exc)
-            continue
-
-        summary.output_files.extend(_save_both_formats(upscaled, summary, path.stem, resolved_dpi))
-        summary.upscaled.append(path.name)
+    report = report or _ignore_progress
+    report(0, len(sources))
+    for done, path in enumerate(sources, start=1):
+        _upscale_one(path, summary, scale, resolved_dpi)
+        report(done, len(sources))
     return summary
+
+
+def _upscale_one(path: Path, summary: UpscaleSummary, scale: int, dpi: int) -> None:
+    try:
+        upscaled = _upscale(path, scale)
+    except _TooLarge:
+        summary.too_large.append(path.name)
+        return
+    except (OSError, ValueError) as exc:
+        summary.unreadable.append(path.name)
+        logger.warning("Skipping unreadable image '%s': %s", path, exc)
+        return
+
+    summary.output_files.extend(_save_both_formats(upscaled, summary, path.stem, dpi))
+    summary.upscaled.append(path.name)
+
+
+def _ignore_progress(done: int, total: int) -> None:
+    pass
 
 
 def _one_file_per_name(image_paths: Sequence[Path]) -> tuple[list[Path], list[str]]:

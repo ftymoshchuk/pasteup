@@ -23,6 +23,8 @@ const GENERATION_MODES = {
     inputLabel: "Folder of bundles",
     outputLabel: "Saves to",
     endpoint: "/api/jobs/generate-all-folders",
+    // Started in the background, to show progress while it runs.
+    runEndpoint: "/api/jobs/runs/generate-all-folders",
     payload: () => readBatchFolderPayload(),
     statusMessage: "Making preview sheets for the selected bundles…",
     buttonText: "Make preview sheets",
@@ -111,20 +113,24 @@ const generationState = {
   busy: false,
 };
 
-// Every action posts JSON and renders the reply. Failures arrive in three
+// Every request goes through here and answers JSON. Failures arrive in three
 // shapes: a `message` from a failed generation, FastAPI's `detail` (a string, or
 // a list of validation errors), or no JSON at all when the request never
 // completed. They are normalised here so no caller renders an error as success.
-async function postJson(url, payload) {
+// `status` is the HTTP status, or 0 when no answer came at all.
+async function requestJson(url, { method = "GET", payload } = {}) {
   let response;
   try {
     response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      method,
+      // A run's progress is asked after every second; never from the cache.
+      cache: "no-store",
+      ...(payload === undefined
+        ? {}
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
     });
   } catch (error) {
-    return { ok: false, data: null, errorMessage: `Can't reach Pasteup. Is it still running? (${error.message})` };
+    return { ok: false, status: 0, data: null, errorMessage: `Can't reach Pasteup. Is it still running? (${error.message})` };
   }
 
   let data = null;
@@ -135,10 +141,18 @@ async function postJson(url, payload) {
   }
 
   if (response.ok && data) {
-    return { ok: true, data, errorMessage: "" };
+    return { ok: true, status: response.status, data, errorMessage: "" };
   }
 
-  return { ok: false, data, errorMessage: describeErrorResponse(response, data) };
+  return { ok: false, status: response.status, data, errorMessage: describeErrorResponse(response, data) };
+}
+
+function postJson(url, payload) {
+  return requestJson(url, { method: "POST", payload });
+}
+
+function getJson(url) {
+  return requestJson(url);
 }
 
 function describeErrorResponse(response, data) {
@@ -1299,7 +1313,9 @@ function renderBatchSummary(result, kind) {
   const doneCount = doneResults.length;
   const totalCount = result.processed_folders ?? bundleResults.length;
   const outputName = { cover: "covers", upscale: "upscaled images" }[kind] || "preview sheets";
-  const requestedPreviewVideo = kind === "sheets" && Boolean(createPreviewVideoEl?.checked);
+  // The box may be unticked by now: a reload resets it while a batch runs on.
+  const requestedPreviewVideo = kind === "sheets"
+    && (Boolean(createPreviewVideoEl?.checked) || bundleResults.some((bundleResult) => bundleResult.video_created));
   const sum = (field) => doneResults.reduce((total, bundleResult) => total + (bundleResult[field] ?? 0), 0);
 
   let summaryRows;
@@ -1946,13 +1962,7 @@ async function runCoverCollage() {
   renderPendingResult(generationResultEl, "Working", `Making ${selectedTemplateLabel.toLowerCase()} covers for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
   revealResult(generationResultEl);
 
-  const { ok, data: batchResult, errorMessage } = await postJson("/api/jobs/generate-cover-collage-batch", payload);
-  if (!ok) {
-    renderFailedResult(generationResultEl, errorMessage);
-    return;
-  }
-
-  renderGenerationSummary(batchResult, "cover");
+  await startRun("/api/jobs/runs/generate-cover-collage-batch", payload);
 }
 
 coverCollageButton?.addEventListener("click", async () => {
@@ -1970,13 +1980,8 @@ async function runUpscale() {
     renderPendingResult(generationResultEl, "Working", `Upscaling every image ${scale}x…`);
     revealResult(generationResultEl);
 
-    const { ok, data: result, errorMessage } = await postJson("/api/jobs/upscale-images", readUpscalePayload());
-    if (!ok) {
-      renderFailedResult(generationResultEl, errorMessage);
-      return;
-    }
-
-    renderGenerationSummary(result, "upscale");
+    // A second or two an image, so even one bundle shows how far it has got.
+    await startRun("/api/jobs/runs/upscale-images", readUpscalePayload());
     return;
   }
 
@@ -1989,13 +1994,7 @@ async function runUpscale() {
   renderPendingResult(generationResultEl, "Working", `Upscaling images ${scale}x for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
   revealResult(generationResultEl);
 
-  const { ok, data: batchResult, errorMessage } = await postJson("/api/jobs/upscale-images-batch", payload);
-  if (!ok) {
-    renderFailedResult(generationResultEl, errorMessage);
-    return;
-  }
-
-  renderGenerationSummary(batchResult, "upscale");
+  await startRun("/api/jobs/runs/upscale-images-batch", payload);
 }
 
 upscaleButton?.addEventListener("click", async () => {
@@ -2048,6 +2047,11 @@ async function runPageGeneration() {
   renderPendingResult(generationResultEl, "Working", getGenerationStatusMessage());
   revealResult(generationResultEl);
 
+  if (config.runEndpoint) {
+    await startRun(config.runEndpoint, config.payload());
+    return;
+  }
+
   const { ok, data: result, errorMessage } = await postJson(config.endpoint, config.payload());
   if (!ok) {
     renderFailedResult(generationResultEl, errorMessage);
@@ -2057,11 +2061,187 @@ async function runPageGeneration() {
   renderGenerationSummary(result, "sheets");
 }
 
+// Long jobs (batches, and upscaling, a second or two an image) run in the
+// background on the server, and the page asks after them every second. A run
+// Pasteup stops answering about is reported as stopped, never left "Working…".
+const RUN_POLL_MS = 1000;
+// Asks that fail in a row before giving up on a run: a busy computer can be
+// slow to answer once, but a Pasteup that has stopped never answers again.
+const RUN_LOST_AFTER_FAILURES = 5;
+// The run this tab started, so a reload can still show how it ended.
+const RUN_STORAGE_KEY = "pasteup:run";
+
+async function startRun(url, payload) {
+  const { ok, data: status, errorMessage } = await postJson(url, payload);
+  if (!ok) {
+    renderFailedResult(generationResultEl, errorMessage);
+    return;
+  }
+
+  rememberRun(status.run_id);
+  await followRun(status);
+}
+
+async function followRun(status) {
+  let current = status;
+  let failuresInARow = 0;
+  renderRunProgress(current);
+
+  while (current.status === "running") {
+    await wait(RUN_POLL_MS);
+    const answer = await getJson(`/api/jobs/runs/${encodeURIComponent(current.run_id)}`);
+    if (answer.ok) {
+      failuresInARow = 0;
+      current = answer.data;
+      renderRunProgress(current);
+      continue;
+    }
+
+    // Runs live only as long as Pasteup does: one it doesn't know was lost in a restart.
+    if (answer.status === 404) {
+      forgetRun();
+      renderFailedResult(generationResultEl, "Pasteup was restarted while this was running, so it stopped part way. What it finished is in the output folder.");
+      return;
+    }
+
+    failuresInARow += 1;
+    if (failuresInARow >= RUN_LOST_AFTER_FAILURES) {
+      renderFailedResult(generationResultEl, "Pasteup stopped answering part way through. If its window was closed, the work stopped with it; what it finished is in the output folder.");
+      return;
+    }
+  }
+
+  forgetRun();
+  if (current.status === "done") {
+    renderGenerationSummary(current.result, current.kind);
+  } else {
+    renderFailedResult(generationResultEl, current.error || "The work stopped part way.");
+  }
+}
+
+// Drawn once per run, after which only its words and bar change. The card is
+// a live region, so redrawing all of it every second would have a screen
+// reader read it out every second; its headline changes once a bundle, and the
+// finer count under the bar is for the eye.
+function renderRunProgress(status) {
+  let progressEl = generationResultEl.querySelector(".run-progress");
+  if (progressEl?.dataset.runId !== status.run_id) {
+    renderResultCard(generationResultEl, {
+      tone: "neutral",
+      badgeLabel: "Working",
+      sections: [`
+        <div class="run-progress" data-run-id="${escapeHtml(status.run_id)}">
+          <progress class="run-progress__bar" aria-label="How far it has got"></progress>
+          <p class="run-progress__detail" aria-hidden="true"></p>
+        </div>
+      `],
+    });
+    progressEl = generationResultEl.querySelector(".run-progress");
+  }
+
+  setTextIfChanged(generationResultEl.querySelector(".result-message"), describeRunHeadline(status));
+  const bar = progressEl.querySelector("progress");
+  bar.max = Math.max(status.bundles_total, 1);
+  bar.value = runAmountDone(status);
+  setTextIfChanged(progressEl.querySelector(".run-progress__detail"), describeRunDetail(status));
+}
+
+function describeRunHeadline(status) {
+  if (!status.bundle_name) {
+    return status.batch ? `Starting on ${pluralize(status.bundles_total, "bundle")}…` : "Starting…";
+  }
+
+  if (!status.batch) {
+    return `Upscaling the images in ${status.bundle_name}…`;
+  }
+
+  const doing = { sheets: "Making sheets for", cover: "Making a cover for", upscale: "Upscaling" }[status.kind] || "Working on";
+  return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;
+}
+
+function describeRunDetail(status) {
+  const parts = [];
+  // Only images are counted; any other step, such as the preview video, is named.
+  if (status.step_total) {
+    parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);
+  } else if (status.step) {
+    parts.push(status.step);
+  }
+  if (status.batch && status.bundle_number) {
+    const after = status.bundles_total - status.bundle_number;
+    parts.push(after > 0 ? `${pluralize(after, "bundle")} to go after this one` : "The last bundle");
+  }
+  parts.push(`${formatDuration(status.elapsed_seconds ?? 0)} so far`);
+  return parts.join(" · ");
+}
+
+// Bundles done, plus the share of the current one, out of bundles_total.
+function runAmountDone(status) {
+  const ofThisBundle = status.step_total > 0 ? status.step_done / status.step_total : 0;
+  return Math.min(status.bundles_done + ofThisBundle, status.bundles_total);
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) {
+    return `${Math.floor(seconds)}\u00a0s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}\u00a0min` : `${Math.floor(minutes / 60)}\u00a0h ${minutes % 60}\u00a0min`;
+}
+
+function setTextIfChanged(element, text) {
+  if (element && element.textContent !== text) {
+    element.textContent = text;
+  }
+}
+
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+// Session storage is a convenience: without it, a reload still finds a run
+// that's going, and only misses the result of one that ended meanwhile.
+function rememberRun(runId) {
+  try {
+    sessionStorage.setItem(RUN_STORAGE_KEY, runId);
+  } catch {
+    // Storage turned off.
+  }
+}
+
+function forgetRun() {
+  try {
+    sessionStorage.removeItem(RUN_STORAGE_KEY);
+  } catch {
+    // Storage turned off.
+  }
+}
+
+function rememberedRun() {
+  try {
+    return sessionStorage.getItem(RUN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+// After a reload, or in a second tab, carry on showing a run that's still
+// going, and the result of one this tab started that ended in the meantime.
+async function resumeRun() {
+  const { ok, data: status } = await getJson("/api/jobs/runs/latest");
+  if (!ok || (status.status !== "running" && status.run_id !== rememberedRun())) {
+    return;
+  }
+
+  await runExclusive(() => followRun(status));
+}
+
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
 hideSubfolderPicker();
 applyGenerationMode();
 syncDerivedOutputPath();
+resumeRun();
 
 inputFolderEl?.addEventListener("input", () => {
   resetSingleFolderSelectionState();
