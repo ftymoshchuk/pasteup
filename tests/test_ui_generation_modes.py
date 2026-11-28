@@ -110,10 +110,9 @@ def test_index_offers_upscaling_as_an_output_of_its_own() -> None:
 def test_app_js_upscales_one_bundle_or_many() -> None:
     script = APP_JS.read_text()
 
-    assert 'postJson("/api/jobs/upscale-images", readUpscalePayload())' in script
-    assert 'postJson("/api/jobs/upscale-images-batch", payload)' in script
-    assert script.count('renderGenerationSummary(result, "upscale");') == 1
-    assert script.count('renderGenerationSummary(batchResult, "upscale");') == 1
+    # In the background, as runs: even one bundle takes a second or two an image.
+    assert 'startRun("/api/jobs/runs/upscale-images", readUpscalePayload())' in script
+    assert 'startRun("/api/jobs/runs/upscale-images-batch", payload)' in script
     # Unlocked on the same terms as a cover, and locked while a job runs.
     assert "const upscaleReady = coverCollageReady;" in script
     assert "upscaleButton.disabled = !upscaleReady || generationState.busy;" in script
@@ -127,7 +126,7 @@ def test_app_js_renders_batch_cover_collage_results_per_folder() -> None:
     assert 'if (Array.isArray(result.bundle_results)) {' in script
     assert '{ label: "Bundles done", value: `${doneCount} of ${totalCount}` },' in script
     assert 'renderListSection("Each bundle", lines, "", { limit: Infinity });' in script
-    assert 'renderGenerationSummary(batchResult, "cover");' in script
+    assert 'startRun("/api/jobs/runs/generate-cover-collage-batch", payload)' in script
     assert 'renderGenerationSummary(result, "sheets");' in script
 
 
@@ -164,11 +163,50 @@ def test_app_js_routes_every_request_through_the_error_aware_helper() -> None:
     assert script.count("fetch(") == 1
     assert "if (response.ok && data) {" in script
     assert "typeof data?.detail === \"string\"" in script
-    # Sheets, one cover, covers for many bundles, and upscaling one or many.
-    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 5
+    # Sheets and a cover for one bundle, and starting a run for everything else.
+    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 3
     assert "await runExclusive(runPageGeneration);" in script
     assert "await runExclusive(runCoverCollage);" in script
     assert "await runExclusive(runUpscale);" in script
+
+
+def test_app_js_follows_a_background_run_until_it_ends() -> None:
+    """A batch used to show "Working…" until it was done, and forever if Pasteup stopped."""
+    script = APP_JS.read_text()
+    follow_run = script[script.index("async function followRun(status) {") :]
+    follow_run = follow_run[: follow_run.index("\n}\n")]
+
+    assert 'runEndpoint: "/api/jobs/runs/generate-all-folders",' in script
+    assert "await startRun(config.runEndpoint, config.payload());" in script
+    assert "getJson(`/api/jobs/runs/${encodeURIComponent(current.run_id)}`)" in follow_run
+    assert "renderRunProgress(current);" in follow_run
+    assert 'renderGenerationSummary(current.result, current.kind);' in follow_run
+    # Forgotten in a restart, or no answer at all: reported as stopped.
+    assert "if (answer.status === 404) {" in follow_run
+    assert "if (failuresInARow >= RUN_LOST_AFTER_FAILURES) {" in follow_run
+    assert follow_run.count("renderFailedResult(generationResultEl,") == 3
+
+
+def test_app_js_shows_which_bundle_a_run_is_on_without_flooding_a_screen_reader() -> None:
+    script = APP_JS.read_text()
+
+    assert "return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;" in script
+    assert 'parts.push(after > 0 ? `${pluralize(after, "bundle")} to go after this one` : "The last bundle");' in script
+    assert 'parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);' in script
+    # Drawn once per run, then only changed text is replaced; the per-image
+    # count, which changes every second, is not read out.
+    assert 'if (progressEl?.dataset.runId !== status.run_id) {' in script
+    assert '<p class="run-progress__detail" aria-hidden="true"></p>' in script
+    assert "function setTextIfChanged(element, text) {" in script
+
+
+def test_app_js_goes_back_to_a_run_after_a_reload() -> None:
+    script = APP_JS.read_text()
+
+    assert 'const { ok, data: status } = await getJson("/api/jobs/runs/latest");' in script
+    assert 'status.status !== "running" && status.run_id !== rememberedRun()' in script
+    assert "await runExclusive(() => followRun(status));" in script
+    assert script.rstrip().endswith("resumeRun();") or "\nresumeRun();\n" in script
 
 
 def test_app_js_reads_and_resets_manual_cover_collage_include_list() -> None:
