@@ -218,7 +218,21 @@
               </svg>
               <div>
                 <h3 id="sheets-title" class="subhead">Preview sheets</h3>
-                <p>Every image, twelve to a page.</p>
+                <p id="sheets-copy">Every image, side by side, filling each sheet.</p>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <div class="field">
+                <label class="field-label" for="sheet-layout">Layout</label>
+                <select id="sheet-layout">
+                  <option value="showcase" selected>Showcase</option>
+                  <option value="grid">Grid of 12</option>
+                </select>
+              </div>
+              <div id="showcase-settings" class="field">
+                <label class="field-label" for="images-per-sheet">Most images a sheet</label>
+                <input id="images-per-sheet" type="number" value="12" min="1" max="30" step="1" />
               </div>
             </div>
 
@@ -236,7 +250,7 @@
               </div>
             </details>
 
-            <label class="check">
+            <label id="include-partial-page-option" class="check" hidden>
               <input id="include-partial-page" type="checkbox" />
               <span>Include a part-filled last page</span>
             </label>

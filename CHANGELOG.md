@@ -8,6 +8,11 @@ All notable changes to Pasteup are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Showcase** preview sheets: every image, trimmed to its content, side by
+  side in rows (or columns) that fill each sheet, shared evenly over the
+  fewest sheets that hold up to **Most images a sheet**: 14 make two sheets of
+  7. Nothing is cropped, overlaps or left out. It's the app's layout from now
+  on; **Grid of 12** is still there. (`layout`, `images_per_page`)
 - Making images for many bundles, or upscaling, now shows how far it has got:
   which bundle it's on, how many are left, how many of a bundle's images are
   upscaled, and how long it has taken, where it used to say only "Working…"

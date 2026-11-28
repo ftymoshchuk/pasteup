@@ -4,6 +4,7 @@ from typing import Any, Literal
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.cover_collage import CoverCollageFittingMode, CoverCollageTemplate
 from pasteup.services.upscaler import UPSCALE_FACTORS
+from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, MAX_IMAGES_PER_PAGE
 from mullion import DEFAULT_DPI
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
@@ -216,6 +217,21 @@ class GenerationRequest(OutputQualityOptions):
             "existing behaviour of leaving trailing images out; either way the count "
             "is reported rather than dropped silently."
         ),
+    )
+    layout: Literal["grid", "showcase"] = Field(
+        default="grid",
+        description=(
+            "'grid': twelve images to a page, each in a cell of a 4x3 grid. 'showcase': "
+            "every image, trimmed to its content and laid out in rows that fill the page, "
+            "shared evenly over as few pages as hold `images_per_page` each; "
+            "`include_partial_page` doesn't apply."
+        ),
+    )
+    images_per_page: int = Field(
+        default=DEFAULT_IMAGES_PER_PAGE,
+        ge=1,
+        le=MAX_IMAGES_PER_PAGE,
+        description="For the showcase layout: the most images a page holds.",
     )
     create_video: bool = Field(
         default=False,
@@ -458,6 +474,21 @@ class BatchGenerationRequest(OutputQualityOptions):
             "existing behaviour of leaving trailing images out; either way the count "
             "is reported rather than dropped silently."
         ),
+    )
+    layout: Literal["grid", "showcase"] = Field(
+        default="grid",
+        description=(
+            "'grid': twelve images to a page, each in a cell of a 4x3 grid. 'showcase': "
+            "every image, trimmed to its content and laid out in rows that fill the page, "
+            "shared evenly over as few pages as hold `images_per_page` each; "
+            "`include_partial_page` doesn't apply."
+        ),
+    )
+    images_per_page: int = Field(
+        default=DEFAULT_IMAGES_PER_PAGE,
+        ge=1,
+        le=MAX_IMAGES_PER_PAGE,
+        description="For the showcase layout: the most images a page holds.",
     )
     create_video: bool = Field(
         default=False,

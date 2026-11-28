@@ -54,6 +54,7 @@ from pasteup.services.folder_scanner import (
 )
 from pasteup.services.grid_composer import compose_image_grids
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
+from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
 from pasteup.services.upscaler import upscale_format_folders, upscale_images
 from pasteup.services.video_exporter import build_preview_video
 
@@ -213,6 +214,8 @@ def generate_job(payload: GenerationRequest):
         video_transition=payload.video_transition,
         video_filename=payload.video_filename,
         include_partial_page=payload.include_partial_page,
+        layout=payload.layout,
+        images_per_page=payload.images_per_page,
         options=_OutputOptions.from_payload(payload),
     )
 
@@ -474,6 +477,8 @@ def _make_sheets_for_bundles(
             video_transition=payload.video_transition,
             video_filename=payload.video_filename,
             include_partial_page=payload.include_partial_page,
+            layout=payload.layout,
+            images_per_page=payload.images_per_page,
             options=_OutputOptions.from_payload(payload),
             progress=progress,
         )
@@ -828,6 +833,8 @@ def _generate_for_single_folder(
     video_transition: Literal["none", "crossfade", "flip"] = "none",
     video_filename: str = "preview.mp4",
     include_partial_page: bool = False,
+    layout: Literal["grid", "showcase"] = "grid",
+    images_per_page: int = DEFAULT_IMAGES_PER_PAGE,
     options: _OutputOptions | None = None,
     progress: Progress = NO_PROGRESS,
 ):
@@ -849,18 +856,32 @@ def _generate_for_single_folder(
     # remainder from it, so the summary could not report what was left out --
     # which is the silent data loss this reporting exists to remove. The page
     # output is identical either way when include_partial_page is off.
+    cleaning = {
+        "background_clean_mode": resolved_options.background_clean_mode,
+        "background_tolerance": resolved_options.background_tolerance,
+        "background_feather": resolved_options.background_feather,
+    }
     try:
-        pages, compose_summary = compose_image_grids(
-            image_paths,
-            page_width=geometry.width_px,
-            page_height=geometry.height_px,
-            margin=margin,
-            gap=gap,
-            background_clean_mode=resolved_options.background_clean_mode,
-            background_tolerance=resolved_options.background_tolerance,
-            background_feather=resolved_options.background_feather,
-            include_partial_page=include_partial_page,
-        )
+        if layout == "showcase":
+            pages, compose_summary = compose_showcase(
+                image_paths,
+                page_width=geometry.width_px,
+                page_height=geometry.height_px,
+                margin=margin,
+                gap=gap,
+                images_per_page=images_per_page,
+                **cleaning,
+            )
+        else:
+            pages, compose_summary = compose_image_grids(
+                image_paths,
+                page_width=geometry.width_px,
+                page_height=geometry.height_px,
+                margin=margin,
+                gap=gap,
+                include_partial_page=include_partial_page,
+                **cleaning,
+            )
     except ValueError as exc:
         # Settings that leave no room for a cell, such as a margin wider than
         # half the page. Reported as the user's to fix, not as a server fault.
