@@ -14,6 +14,24 @@ All notable changes to Pasteup are recorded here. The format follows
   until the end. Reloading the page keeps showing it. If Pasteup is stopped
   part way, the page says so instead of waiting forever.
   (`POST /api/jobs/runs/...`, `GET /api/jobs/runs/{run_id}`)
+- A bundle can keep its images in format folders, such as `PNG Files` beside
+  `JPG Files`, as clip art is often sold. It used to fail its check with "No
+  supported image files were found at the top level". Sheets and covers use
+  its PNG folder, so each item shows once; upscaling copies each format folder
+  in its own format.
+- **Saves to** can be changed, by typing or with a **Browse…** of its own,
+  instead of always being a `---Created---` folder next to the folder scanned.
+  The page remembers the choice for that folder. An output folder inside the
+  folder of bundles, such as a `-Done-` folder, is no longer listed as a
+  bundle.
+
+### Changed
+- Upscaled images go straight into `PNG` and `JPG` folders inside the bundle's
+  output folder, without an `Upscaled` folder around them.
+
+### Fixed
+- In **Many bundles** mode, a bundle with the same name as the output folder
+  was left out even when the output folder was somewhere else.
 
 ## [0.2.0] - 2026-10-16
 

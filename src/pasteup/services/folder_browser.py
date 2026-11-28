@@ -37,12 +37,15 @@ def browse_folder(folder_path: str = "") -> dict[str, object]:
     target = _absolute_path(requested) if requested else home
 
     message = ""
+    missing = False
     shown, folder_names, image_count = target, [], 0
     for candidate in _folders_to_try(target, home):
         try:
             folder_names, image_count = _read_folder(candidate)
         except (OSError, ValueError) as exc:
-            message = message or _describe_unreadable_folder(target, exc)
+            if not message:
+                message = _describe_unreadable_folder(target, exc)
+                missing = isinstance(exc, (FileNotFoundError, NotADirectoryError))
             continue
         shown = candidate
         break
@@ -56,6 +59,7 @@ def browse_folder(folder_path: str = "") -> dict[str, object]:
         "image_count": image_count,
         "places": list_places(home),
         "message": message,
+        "missing": missing,
     }
 
 

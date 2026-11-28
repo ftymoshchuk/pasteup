@@ -91,6 +91,9 @@ def test_a_missing_folder_shows_the_nearest_one_that_exists(tmp_path: Path) -> N
 
     assert listing["path"] == str(tmp_path / "clip-art")
     assert listing["message"] == f"There's no folder at {typo}, so this is the nearest one that exists."
+    # Said apart from a folder that can't be opened, since "Saves to" may
+    # name one that isn't made yet (#23).
+    assert listing["missing"] is True
 
 
 def test_a_file_shows_the_folder_it_is_in(tmp_path: Path) -> None:
@@ -120,6 +123,7 @@ def test_a_folder_it_may_not_open_gives_way_to_the_one_above(tmp_path: Path, mon
 
     assert listing["path"] == str(tmp_path)
     assert listing["message"].startswith(f"Pasteup isn't allowed to open {locked}.")
+    assert listing["missing"] is False
 
 
 def test_a_linked_folder_keeps_the_path_it_was_opened_by(tmp_path: Path) -> None:

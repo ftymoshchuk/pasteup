@@ -14,11 +14,13 @@ publishing: cut out by hand and pasted onto a layout board.
   main image.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
-- **Upscaled images:** every image made 2x, 3x or 4x bigger, saved in an
-  `Upscaled` folder as a PNG, which keeps any transparency, and a JPG on white.
+- **Upscaled images:** every image made 2x, 3x or 4x bigger, in a `PNG` and a
+  `JPG` folder: the PNG keeps any transparency, the JPG is on white.
 - **Clean-up:** transparent PNGs land on white instead of black, phone photos
   are turned upright, and near-white backgrounds can be removed.
 - **Batch mode:** process every bundle folder under a parent folder in one go.
+- **Your folders:** a bundle can keep its images loose or in format folders
+  such as `PNG Files` and `JPG Files`, and results can be saved anywhere.
 
 ## Install
 You need Python 3.11 or newer. Preview videos also need
@@ -138,7 +140,11 @@ Input scan supports the following image extensions (case-insensitive):
 - `.webp`
 
 Notes:
-- Folder scan is **non-recursive** (only files directly inside the selected folder).
+- A scan reads the images directly inside the folder. A bundle without any
+  that keeps them in **format folders** instead is read from those: a folder
+  named for a format, such as `PNG Files`, `PNG`, `PNGs`, `JPG Files`, `JPEG`
+  or `jpg images`, in any case. Sheets and covers use one of them, PNG when
+  there is one, so each item shows once; upscaling copies all of them.
 - Hidden files, whose names start with a dot, are skipped. Most are the `._`
   files a Mac writes beside the files it copies to an exFAT or FAT32 drive or
   to some network shares: they carry the image's extension but hold no image.
@@ -170,8 +176,12 @@ Behavior defaults:
 - Images per page: `12` (fixed 4x3).
 - Export naming: `page_001`, `page_002`, ...
 - Export conflict handling: never overwrite existing `page_###`; continue at next index.
-- Upscaled images keep their image's name, in `Upscaled/PNG` and `Upscaled/JPG`,
-  so upscaling again replaces the files the last run made.
+- Upscaled images keep their image's name, in `PNG` and `JPG` folders inside
+  the bundle's output folder, so upscaling again replaces the files the last
+  run made.
+- Output folder: a `---Created---` folder next to the folder scanned, unless
+  another is chosen in **Saves to**. The page remembers that choice for the
+  folder scanned.
 
 ---
 
@@ -192,13 +202,20 @@ Validates a folder and scans for supported image files.
 **Request body**
 ```json
 {
-  "folder_path": "/path/to/images"
+  "folder_path": "/path/to/images",
+  "output_folder_path": "/path/to/images/-Done-"
 }
 ```
+- `output_folder_path` (str, optional): where results will be saved. When it
+  is a folder inside `folder_path`, such as a `-Done-` folder, it is left out
+  of `available_subfolders`: it is no bundle.
 
 **Response fields**
 - `valid` (bool): whether folder is usable and contains supported images.
-- `image_count` (int): number of supported files found.
+- `image_count` (int): number of supported files found: those directly inside,
+  or else those of the bundle's PNG folder, or else its JPG folder.
+- `image_folders` (list[str]): the format folders the images were found in,
+  such as `["PNG Files"]`; empty when they are loose in the folder.
 - `sample_files` (list[str]): up to 5 sorted sample filenames.
 - `estimated_pages` (int): `image_count // 12` (whole pages only).
 - `available_subfolders` (list): when the folder has no images of its own, the
@@ -234,6 +251,9 @@ A blank `folder_path` lists the home folder.
   Downloads and Pictures folders when it has them, and each drive on Windows.
 - `message` (str): empty unless a different folder was listed than the one
   asked for.
+- `missing` (bool): `true` when the folder asked for doesn't exist, rather than
+  couldn't be opened. The page says nothing then when browsing for **Saves
+  to**, which often names a folder that isn't made yet.
 
 ### `POST /api/jobs/scan-selected-batch-folders`
 Validates selected batch subfolders under a scanned parent folder and reports which selected folders are ready for generation.
@@ -414,11 +434,17 @@ Makes one cover per bundle folder, as `/generate-all-folders` does for sheets.
 - `message` (str)
 
 ### `POST /api/jobs/upscale-images`
-Makes every image of a folder bigger, saving each as a PNG and as a JPG in an
-`Upscaled` folder inside `output_path`: `Upscaled/PNG/<name>.png` and
-`Upscaled/JPG/<name>.jpg`. The PNG keeps any transparency; the JPG is
-flattened onto white. Images are resampled with Lanczos, which keeps edges
-smooth but adds no detail.
+Makes every image of a bundle bigger, into a `PNG` and a `JPG` folder inside
+`output_path`: `PNG/<name>.png` and `JPG/<name>.jpg`. The PNG keeps any
+transparency; a JPG is on white. Images are resampled with Lanczos, which keeps
+edges smooth but adds no detail.
+
+- **Images loose in the bundle:** each saved as both a PNG and a JPG, the JPG
+  flattened onto white.
+- **A bundle with format folders**, such as `PNG Files` and `JPG Files`: copied
+  folder by folder, each image in its own format. The PNG folder's images go
+  to `PNG`, the JPG folder's to `JPG`. A bundle with only a PNG folder gets
+  only PNGs.
 
 **Request body**
 ```json
@@ -433,9 +459,9 @@ smooth but adds no detail.
 - `dpi` (int, 1-1200, default `300`): stamped into every file.
 - Each file keeps its image's name, so upscaling again replaces what the last
   run made.
-- Files sharing a name in different formats, such as `art.png` and `art.jpg`,
-  would be saved over each other, so one gives both formats: PNG first, then
-  WebP, then JPG.
+- Loose files sharing a name in different formats, such as `art.png` and
+  `art.jpg`, would be saved over each other, so one gives both formats: PNG
+  first, then WebP, then JPG.
 - Upscaled images are capped at 100 megapixels; an image that would pass that
   is left out and named in the response.
 
@@ -443,8 +469,11 @@ smooth but adds no detail.
 - `success` (bool): whether any image was upscaled
 - `scale` (int)
 - `total_images` (int): images upscaled
-- `output_path` (str): the `Upscaled` folder
-- `png_folder`, `jpg_folder` (str): the two folders inside it
+- `own_format` (bool): `true` when the bundle has format folders, so each image
+  was saved only in its own format
+- `output_path` (str): the output folder
+- `png_folder`, `jpg_folder` (str): the two folders inside it; blank for a
+  format with nothing saved
 - `output_files` (list[str]): every file written
 - `images_skipped` (int): files that could not be read as images
 - `too_large_files` (list[str]): images left out for passing the cap
@@ -453,7 +482,9 @@ smooth but adds no detail.
 - `message` (str)
 
 ### `POST /api/jobs/upscale-images-batch`
-Upscales each selected bundle into `<created_output_root_path>/<bundle>/Upscaled`.
+Upscales each selected bundle into `<created_output_root_path>/<bundle>/PNG`
+and `/JPG`. The output root can sit inside the parent folder, as a `-Done-`
+folder does: it is never taken for a bundle.
 
 **Request body**
 ```json
@@ -526,7 +557,11 @@ during a batch goes back to showing its progress.
    bundles** (a folder with one folder inside per bundle), then click
    **Browse…**: open folders until you're in the right one, and **Use this
    folder** scans it. Or type or paste its path and click **Scan folder**.
-   Results go in a `---Created---` folder next to it.
+   Results go in a `---Created---` folder next to it, unless you choose
+   another under **Saves to**, by typing or with its own **Browse…**. Pasteup
+   remembers that choice for the folder you scanned.
+   A bundle can keep its images loose, or in format folders such as
+   `PNG Files` and `JPG Files`.
    - One bundle: **Folder check** says how many images it found and how many
      full sheets of 12 they make. If the folder holds only other folders, pick
      one under **Choose folders**.
@@ -544,8 +579,8 @@ during a batch goes back to showing its progress.
      (`POST /api/jobs/generate-cover-collage`, or
      `POST /api/jobs/generate-cover-collage-batch`). **Only use certain images**
      limits it to the files you name.
-   - **Upscaled images:** every image 2x, 3x or 4x bigger, as a PNG and a JPG
-     in an `Upscaled` folder (`POST /api/jobs/upscale-images`, or
+   - **Upscaled images:** every image 2x, 3x or 4x bigger, in `PNG` and `JPG`
+     folders (`POST /api/jobs/upscale-images`, or
      `POST /api/jobs/upscale-images-batch`). It runs on its own, with no
      sheets or cover needed.
    Making images for many bundles, or upscaling, shows which bundle it's on,
@@ -559,7 +594,8 @@ during a batch goes back to showing its progress.
 ## Known Constraints
 - Layout is fixed to **4 columns x 3 rows** (12 images per page) only.
 - No custom row/column configuration in MVP.
-- Scan is non-recursive.
+- A scan reads a bundle's own folder and its format folders, not folders
+  further down.
 - Trailing images that do not fill a complete page are left out by default; the
   response reports how many. Set `include_partial_page: true` to render that final
   page with its unused cells left white.
@@ -634,7 +670,8 @@ Symptoms:
 - Message: `No supported image files found (.jpg, .jpeg, .png, .webp).`
 
 Fixes:
-- Confirm files are directly in the selected folder (non-recursive scan).
+- Confirm files are directly in the selected folder, or in format folders
+  inside it named like `PNG Files` or `JPG`.
 - Confirm extensions are supported.
 - Check the files aren't hidden: names starting with a dot are skipped.
 

@@ -15,7 +15,7 @@ const GENERATION_MODES = {
     buttonText: "Make preview sheets",
     helpText: "Point Pasteup at the folder that holds one bundle's images.",
     modeStepCopy: "Counts your images and checks they can be read.",
-    folderStepCopy: "Results go in a ---Created--- folder next to it.",
+    folderStepCopy: "Results go in a ---Created--- folder next to it, or in another folder you choose.",
     outputStepCopy: "Preview sheets of every image, a cover for the listing, or upscaled copies of the images.",
     outputHintReady: "Ready! Make preview sheets, a cover or upscaled images.",
   },
@@ -30,7 +30,7 @@ const GENERATION_MODES = {
     buttonText: "Make preview sheets",
     helpText: "Point Pasteup at a folder with one folder inside per bundle.",
     modeStepCopy: "Lists the bundle folders inside and checks each one.",
-    folderStepCopy: "Each bundle gets its own folder inside a ---Created--- folder next to it.",
+    folderStepCopy: "Each bundle gets a folder of its own inside a ---Created--- folder next to it, or inside another folder you choose.",
     outputStepCopy: "Preview sheets, a cover or upscaled images for every bundle you checked.",
     outputHintReady: "Ready! Make images for the checked bundles.",
   },
@@ -87,6 +87,7 @@ const batchSelectionStatusEl = document.getElementById("batch-selection-status")
 const videoSettingsEl = document.getElementById("video-settings");
 const backgroundCleanSettingsEl = document.getElementById("background-clean-settings");
 const browseFolderButton = document.getElementById("browse-folder-button");
+const browseOutputButton = document.getElementById("browse-output-button");
 const folderBrowserEl = document.getElementById("folder-browser");
 const folderBrowserTitleEl = document.getElementById("folder-browser-title");
 const folderBrowserPlacesEl = document.getElementById("folder-browser-places");
@@ -110,6 +111,8 @@ const generationState = {
   validatedBatchFolders: [],
   batchValidationResults: [],
   validatedBatchSelectionSignature: "",
+  // "Saves to" when the folder was last scanned, which the bundle list leaves out.
+  outputFolderAtScan: "",
   busy: false,
 };
 
@@ -569,13 +572,78 @@ function buildDerivedOutputPath(folderPath) {
   return `${parentDirectory}${separator}${derivedFolderName.replaceAll("/", separator)}`;
 }
 
-function syncDerivedOutputPath() {
-  const sourceFolderPath = generationState.outputDerivationSourceFolder || (
+// The folder "Saves to" is worked out from.
+function readOutputSourceFolder() {
+  return generationState.outputDerivationSourceFolder || (
     generationState.mode === "single"
       ? generationState.scannedRootFolder || readMainInputFolderPath()
       : readMainInputFolderPath()
   );
-  outputFolderEl.value = buildDerivedOutputPath(sourceFolderPath);
+}
+
+function syncDerivedOutputPath() {
+  const sourceFolderPath = readOutputSourceFolder();
+  outputFolderEl.value = rememberedOutputFor(sourceFolderPath) || buildDerivedOutputPath(sourceFolderPath);
+}
+
+// "Saves to" is a ---Created--- folder beside the folder scanned, unless
+// another is chosen. That choice is remembered for the folder scanned, in its
+// mode, so a seller who saves from ---Upscale--- into -Done- every week picks
+// -Done- once. Browser storage is a convenience: without it, the choice holds
+// until the page is reloaded.
+const SAVES_TO_STORAGE_KEY = "pasteup:saves-to";
+
+function readRememberedOutputs() {
+  try {
+    const remembered = JSON.parse(localStorage.getItem(SAVES_TO_STORAGE_KEY) || "{}");
+    return remembered && typeof remembered === "object" ? remembered : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberedOutputFor(sourceFolderPath) {
+  const remembered = readRememberedOutputs()[`${generationState.mode}:${sourceFolderPath}`];
+  return sourceFolderPath && typeof remembered === "string" ? remembered : "";
+}
+
+function rememberOutputFor(sourceFolderPath, outputPath) {
+  if (!sourceFolderPath) {
+    return;
+  }
+
+  const remembered = readRememberedOutputs();
+  const key = `${generationState.mode}:${sourceFolderPath}`;
+  if (outputPath && outputPath !== buildDerivedOutputPath(sourceFolderPath)) {
+    remembered[key] = outputPath;
+  } else {
+    delete remembered[key];
+  }
+  try {
+    localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));
+  } catch {
+    // Storage turned off.
+  }
+}
+
+// A folder typed or picked in "Saves to" is remembered; emptied, the field
+// goes back to the ---Created--- folder. A folder of bundles lists the folders
+// inside it apart from the one results go to, such as a -Done- folder inside
+// it, so a list made for another "Saves to" is made again.
+async function applyChosenOutputFolder() {
+  const sourceFolderPath = readOutputSourceFolder();
+  if (!outputFolderEl.value.trim()) {
+    outputFolderEl.value = buildDerivedOutputPath(sourceFolderPath);
+  }
+  rememberOutputFor(sourceFolderPath, outputFolderEl.value.trim());
+
+  if (
+    generationState.mode === "batch"
+    && generationState.batchParentScanComplete
+    && outputFolderEl.value.trim() !== generationState.outputFolderAtScan
+  ) {
+    await runExclusive(scanFolderAndCheckBundles);
+  }
 }
 
 function resetCoverCollageIncludeList() {
@@ -834,7 +902,7 @@ function updateOutputActionState() {
   generateButton.disabled = !generationReady || generationState.busy;
   coverCollageButton.disabled = !coverCollageReady || generationState.busy;
   upscaleButton.disabled = !upscaleReady || generationState.busy;
-  [scanButton, batchScanButton, browseFolderButton].forEach((button) => {
+  [scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {
     if (button) {
       button.disabled = generationState.busy;
     }
@@ -949,7 +1017,6 @@ function updateSubfolderControlVisibility() {
 
 function applyGenerationMode() {
   const config = getSelectedGenerationModeConfig();
-  const outputFolderIsReadOnly = true;
 
   inputFolderLabelEl.textContent = config.inputLabel;
   outputFolderLabelEl.textContent = config.outputLabel;
@@ -958,8 +1025,6 @@ function applyGenerationMode() {
   folderStepCopyEl.textContent = config.folderStepCopy;
   outputStepCopyEl.textContent = config.outputStepCopy;
   generateButton.textContent = getGenerationButtonLabel();
-  outputFolderEl.readOnly = outputFolderIsReadOnly;
-  outputFolderEl.setAttribute("aria-readonly", String(outputFolderIsReadOnly));
   updateSubfolderControlVisibility();
   updatePreviewVideoControls();
   recomputeStepFiveState();
@@ -1237,9 +1302,21 @@ function renderScanSummary(result) {
     tone: "success",
     badgeLabel: "Ready",
     message: describeFoundImages(imageCount, fullSheets),
-    notes: [describeLeftOverTip(imageCount, fullSheets)],
+    notes: [describeImageFolders(result.image_folders), describeLeftOverTip(imageCount, fullSheets)],
     sections: [renderListSection("First few files", sampleFiles)],
   });
+}
+
+// A bundle that keeps each format in a folder of its own ("PNG Files" beside
+// "JPG Files") makes its sheets and covers from one of them, so each item
+// shows once. Upscaling still copies every one.
+function describeImageFolders(folderNames) {
+  if (!Array.isArray(folderNames) || folderNames.length === 0) {
+    return "";
+  }
+
+  const folders = folderNames.length === 1 ? `its ${folderNames[0]} folder` : `its ${folderNames.join(" and ")} folders`;
+  return `Sheets and covers use the images in ${folders}. Upscaling copies every format folder.`;
 }
 
 function describeLeftOutImages(count) {
@@ -1374,9 +1451,15 @@ function describeTooLargeToUpscale(names, scale) {
     : `${names.length} images would pass ${MAX_UPSCALED_MEGAPIXELS} megapixels at ${scale}x, so they were left out: ${names.join(", ")}. ${advice}`;
 }
 
-function describeSameNameFiles(names) {
+function describeSameNameFiles(names, ownFormat = false) {
   if (names.length === 0) {
     return "";
+  }
+
+  if (ownFormat) {
+    return names.length === 1
+      ? `${names[0]} was left out: another image of its format has the same name, and would have been saved over.`
+      : `${names.length} files were left out because another image of their format has the same name, and would have been saved over: ${names.join(", ")}.`;
   }
 
   return names.length === 1
@@ -1393,12 +1476,12 @@ function renderUpscaleSummary(result) {
     tone: imageCount > 0 ? "success" : "warning",
     badgeLabel: imageCount > 0 ? "Done" : "Nothing made",
     message: imageCount > 0
-      ? `Upscaled ${pluralize(imageCount, "image")} ${result.scale}x, each as a PNG and a JPG.`
+      ? `Upscaled ${pluralize(imageCount, "image")} ${result.scale}x, ${result.own_format ? "each in its own format" : "each as a PNG and a JPG"}.`
       : "No images were upscaled.",
     notes: [
       result.images_skipped > 0 ? `Skipped ${pluralize(result.images_skipped, "file")} that couldn't be read.` : "",
       describeTooLargeToUpscale(tooLarge, result.scale),
-      describeSameNameFiles(sameName),
+      describeSameNameFiles(sameName, result.own_format),
     ],
     sections: imageCount > 0
       ? [
@@ -1557,7 +1640,11 @@ async function scanCurrentFolder({ preserveSubfolderPicker = false } = {}) {
   resetScanReadyState();
   renderPendingResult(scanResultEl, "Scanning", generationState.mode === "batch" ? "Looking for bundle folders…" : "Counting images…");
 
-  const { ok, data, errorMessage } = await postJson("/api/jobs/scan-folder", { folder_path: readMainInputFolderPath() });
+  generationState.outputFolderAtScan = outputFolderEl.value.trim();
+  const { ok, data, errorMessage } = await postJson("/api/jobs/scan-folder", {
+    folder_path: readMainInputFolderPath(),
+    output_folder_path: generationState.outputFolderAtScan || null,
+  });
   const result = ok ? data : buildFailedScanResult(errorMessage);
   renderScanSummary(result);
   const scannedFolderPath = readMainInputFolderPath();
@@ -1642,7 +1729,9 @@ function renderBatchCheckSummary() {
     sections: [
       renderListSection(
         "Ready",
-        readyResults.map((result) => `${result.displayName} (${pluralize(result.image_count ?? 0, "image")})`),
+        readyResults.map((result) => `${result.displayName} (${pluralize(result.image_count ?? 0, "image")}${
+          result.image_folders?.length ? `, in ${result.image_folders.join(" and ")}` : ""
+        })`),
         "None of them are ready yet.",
       ),
       renderListSection(
@@ -1737,16 +1826,21 @@ const folderBrowserState = {
   breadcrumbs: [],
   // Where browsing got to last time, to start from when no path is typed.
   lastPath: "",
+  // The field the chosen folder goes to: "input", or "output" for "Saves to".
+  target: "input",
   // Only the latest listing is drawn, so a slow one can't replace a newer one.
   requestId: 0,
 };
 
-function openFolderBrowser() {
+function openFolderBrowser(target = "input") {
   if (!folderBrowserEl || folderBrowserEl.open || generationState.busy) {
     return;
   }
 
-  folderBrowserTitleEl.textContent = `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+  folderBrowserState.target = target;
+  folderBrowserTitleEl.textContent = target === "output"
+    ? "Choose where results are saved"
+    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
   folderBrowserState.path = "";
   folderBrowserState.parentPath = null;
   folderBrowserState.breadcrumbs = [];
@@ -1757,8 +1851,11 @@ function openFolderBrowser() {
   folderBrowserStatusEl.textContent = "Opening…";
   folderBrowserChooseButton.disabled = true;
   folderBrowserEl.showModal();
-  // A typed path is where browsing starts, so it works as a shortcut too.
-  showFolderInBrowser(readMainInputFolderPath() || folderBrowserState.lastPath);
+  // A typed path is where browsing starts, so it works as a shortcut too. One
+  // not made yet, as a ---Created--- folder may not be, opens the nearest
+  // folder above it that is.
+  const typedPath = target === "output" ? outputFolderEl.value.trim() : readMainInputFolderPath();
+  showFolderInBrowser(typedPath || folderBrowserState.lastPath);
 }
 
 async function showFolderInBrowser(folderPath, { focusPath = "" } = {}) {
@@ -1821,7 +1918,10 @@ function renderFolderBrowser(listing, focusPath = "") {
   }
   folderBrowserListEl.scrollTop = 0;
 
-  showFolderBrowserNotice(listing.message || "");
+  // Where results are saved may not be made yet, as a ---Created--- folder
+  // isn't until the first save: that is no problem to warn about.
+  const notMadeYet = folderBrowserState.target === "output" && listing.missing;
+  showFolderBrowserNotice(notMadeYet ? "" : listing.message || "");
   folderBrowserStatusEl.textContent = describeFolderContents(listing.image_count ?? 0, folders.length);
   folderBrowserChooseButton.disabled = false;
 
@@ -1881,6 +1981,16 @@ async function useBrowsedFolder() {
   }
 
   folderBrowserEl.close();
+  if (folderBrowserState.target === "output") {
+    outputFolderEl.value = chosenPath;
+    outputFolderEl.scrollLeft = outputFolderEl.scrollWidth;
+    await applyChosenOutputFolder();
+    if (document.activeElement === document.body) {
+      browseOutputButton?.focus();
+    }
+    return;
+  }
+
   // As if the path had been typed in, then scanned.
   inputFolderEl.value = chosenPath;
   // A long path shows its end, the folder's own name, rather than its start.
@@ -1897,7 +2007,8 @@ async function useBrowsedFolder() {
   }
 }
 
-browseFolderButton?.addEventListener("click", openFolderBrowser);
+browseFolderButton?.addEventListener("click", () => openFolderBrowser("input"));
+browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 
@@ -2254,4 +2365,4 @@ inputFolderEl?.addEventListener("change", () => {
   syncDerivedOutputPath();
   resetCoverCollageIncludeList();
 });
-outputFolderEl?.addEventListener("input", resetScanReadyState);
+outputFolderEl?.addEventListener("change", applyChosenOutputFolder);
