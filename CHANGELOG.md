@@ -22,6 +22,10 @@ All notable changes to Pasteup are recorded here. The format follows
   their contents, and Pasteup tells the browser to check its files before
   reusing them; one that hasn't changed is not sent again.
 
+### Added
+- The footer names the version of Pasteup that served the page, so a tab
+  still showing an older Pasteup, one left running after an upgrade, says so.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

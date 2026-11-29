@@ -3,6 +3,7 @@ import re
 
 from fastapi.testclient import TestClient
 
+from pasteup import __version__
 from pasteup.main import app
 from pasteup.routes.ui import INPUT_FOLDER_ENV_VAR
 from pasteup.static_files import STATIC_DIR
@@ -86,3 +87,10 @@ def test_static_files_are_checked_with_pasteup_before_each_use() -> None:
     # Unchanged, it is not sent again.
     assert again.status_code == 304
     assert again.headers["cache-control"] == "no-cache"
+
+
+def test_the_footer_names_the_version_that_served_the_page() -> None:
+    """An old Pasteup left running after an upgrade served the old page, and nothing said which."""
+    footer = client.get("/").text.split('<footer class="site-footer">', 1)[1]
+
+    assert f"Pasteup {__version__} runs on your computer" in footer
