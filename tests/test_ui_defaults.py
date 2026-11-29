@@ -1,9 +1,11 @@
+import hashlib
 import re
 
 from fastapi.testclient import TestClient
 
 from pasteup.main import app
 from pasteup.routes.ui import INPUT_FOLDER_ENV_VAR
+from pasteup.static_files import STATIC_DIR
 
 client = TestClient(app)
 
@@ -60,3 +62,27 @@ def test_the_page_loads_nothing_from_other_sites() -> None:
         assert reference.startswith(("/", "#")) and not reference.startswith("//"), reference
     for reference in re.findall(r'url\(\s*["\']?([^"\')\s]*)', css):
         assert reference.startswith(("../", "data:", "#")), reference
+
+
+def test_the_page_names_its_script_and_sheet_by_their_contents() -> None:
+    """After an upgrade the browser kept running the last version's app.js: a click
+    into the Bundle folder field only placed the cursor, as before the upgrade."""
+    html = client.get("/").text
+
+    for path in ("js/app.js", "css/styles.css"):
+        digest = hashlib.sha256((STATIC_DIR / path).read_bytes()).hexdigest()[:12]
+        url = f"/static/{path}?v={digest}"
+
+        assert f'"{url}"' in html
+        assert client.get(url).status_code == 200
+    assert '"/static/js/app.js"' not in html
+
+
+def test_static_files_are_checked_with_pasteup_before_each_use() -> None:
+    first = client.get("/static/js/app.js")
+    again = client.get("/static/js/app.js", headers={"If-None-Match": first.headers["etag"]})
+
+    assert first.headers["cache-control"] == "no-cache"
+    # Unchanged, it is not sent again.
+    assert again.status_code == 304
+    assert again.headers["cache-control"] == "no-cache"

@@ -14,6 +14,14 @@ All notable changes to Pasteup are recorded here. The format follows
   can still be typed or pasted: close the window without choosing, or reach the
   field with Tab.
 
+### Fixed
+- After an upgrade, the page could go on running the previous version's
+  script until the browser's copy of it expired, with nothing to say so: a
+  click in **Bundle folder** only put the cursor there, as before. The page
+  now asks for its script and style sheet by an address that changes with
+  their contents, and Pasteup tells the browser to check its files before
+  reusing them; one that hasn't changed is not sent again.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

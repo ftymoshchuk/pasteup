@@ -7,7 +7,7 @@
     <link rel="preload" href="/static/fonts/caveat-latin-700.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/static/fonts/patrick-hand-latin-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/static/css/styles.css" />
+    <link rel="stylesheet" href="{{ static_url('css/styles.css') }}" />
   </head>
   <body>
     <svg class="svg-defs" aria-hidden="true" focusable="false">
@@ -416,6 +416,6 @@
       </div>
     </dialog>
 
-    <script src="/static/js/app.js"></script>
+    <script src="{{ static_url('js/app.js') }}"></script>
   </body>
 </html>
