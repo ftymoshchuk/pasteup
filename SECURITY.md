@@ -11,7 +11,7 @@ pasteup                  # fine: only this machine can reach it
 pasteup --host 0.0.0.0   # don't: anyone on your network can read and write your files
 ```
 
-Two guards back that up:
+Three guards back that up:
 
 - **Host check.** Requests are only answered when addressed to `localhost` or
   `127.0.0.1`. That stops a web page that points its own domain at your machine
@@ -21,6 +21,14 @@ Two guards back that up:
 - **Bounded requests.** Output files stay inside the output folder you chose, and
   page size and video length are capped, so a single request cannot overwrite
   files elsewhere or exhaust memory.
+- **Desktop actions for this computer only.** **Browse…** opens a folder
+  window, and **Open in Finder** (or File Explorer) a file manager, on the
+  computer Pasteup runs on. So both answer only a browser on that computer
+  (`127.0.0.1` or `::1`), and only JSON requests, which a page on another site
+  can't send without your browser asking first. Only folders are ever opened,
+  never files, which would start the program they belong to. On macOS, where
+  an app is a folder too, a folder with a suffix such as `Calculator.app` is
+  shown in Finder, not opened.
 
 ## Reporting a vulnerability
 
