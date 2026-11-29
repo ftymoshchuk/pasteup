@@ -1,5 +1,8 @@
+import base64
+import io
 import json
 import math
+import random
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
@@ -23,6 +26,10 @@ from pasteup.models.schemas import (
     BrowseFolderResponse,
     CoverCollageGenerationRequest,
     CoverCollageResponse,
+    CoverPreviewResponse,
+    CoverTitleOptions,
+    FontListResponse,
+    FontOption,
     GenerationRequest,
     GenerationResponse,
     ImageSizes,
@@ -39,8 +46,11 @@ from pasteup.models.schemas import (
     UpscaleRequest,
     UpscaleResponse,
 )
-from pasteup.services.cover_collage import compose_cover_collage
+from pasteup.services.cover_collage import CoverCollageSummary, compose_cover_collage
+from pasteup.services.cover_title import CoverTitle, count_line, title_from_folder_name
+from pasteup.services.fonts import DEFAULT_TEXT_FONT, DEFAULT_TITLE_FONT, find_font, list_fonts
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
+from PIL import Image
 from pasteup.services.exporter import export_pages
 from pasteup.services.folder_browser import browse_folder
 from pasteup.services.folder_opener import open_folder
@@ -145,7 +155,16 @@ def scan_folder_job(payload: ScanRequest) -> ScanResponse:
             message=f"Unable to access folder: {exc}",
     )
 
-    return ScanResponse(**{**scan_result, "image_sizes": ImageSizes.from_summary(scan_result["image_sizes"])})
+    suggestions = {}
+    if scan_result["valid"]:
+        # What a cover's title panel says unless the seller changes it (services/cover_title.py).
+        suggestions = {
+            "suggested_title": title_from_folder_name(resolve_folder_path(payload.folder_path).name),
+            "suggested_count": count_line(int(scan_result["image_count"])),
+        }
+    return ScanResponse(
+        **{**scan_result, "image_sizes": ImageSizes.from_summary(scan_result["image_sizes"]), **suggestions}
+    )
 
 
 @router.post("/browse-folder", response_model=BrowseFolderResponse)
@@ -257,11 +276,61 @@ def generate_cover_collage_job(payload: CoverCollageGenerationRequest) -> CoverC
         image_fit=payload.image_fit,
         selected_cover_images=payload.selected_cover_images,
         options=_OutputOptions.from_payload(payload),
+        cover_title=payload.cover_title,
+        seed=payload.seed,
     )
     if isinstance(response, JSONResponse):
         content = json.loads(response.body.decode("utf-8"))
         raise HTTPException(status_code=response.status_code, detail=content.get("message", "Unable to generate cover collage."))
     return response
+
+
+# The preview's longest side: enough to read the title and judge the font, and
+# quick to draw again as the seller types.
+COVER_PREVIEW_SIDE = 900
+
+
+@router.post("/preview-cover-collage", response_model=CoverPreviewResponse)
+def preview_cover_collage_job(payload: CoverCollageGenerationRequest) -> CoverPreviewResponse:
+    """The cover the same request would save, drawn small, and the seed to save exactly it."""
+    composed = _compose_cover_for_folder(
+        folder_path=payload.folder_path,
+        page_width=payload.page_width,
+        page_height=payload.page_height,
+        collage_template=payload.collage_template,
+        image_fit=payload.image_fit,
+        selected_cover_images=payload.selected_cover_images,
+        options=_OutputOptions.from_payload(payload),
+        cover_title=payload.cover_title,
+        seed=payload.seed,
+        longest_side=COVER_PREVIEW_SIDE,
+    )
+    if isinstance(composed, JSONResponse):
+        content = json.loads(composed.body.decode("utf-8"))
+        raise HTTPException(status_code=composed.status_code, detail=content.get("message", "Unable to preview the cover."))
+    if not composed.pages:
+        raise HTTPException(status_code=400, detail=composed.summary.user_message)
+    cover = composed.pages[0].convert("RGB")
+    buffer = io.BytesIO()
+    cover.save(buffer, format="JPEG", quality=85)
+    return CoverPreviewResponse(
+        image="data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"),
+        width=cover.width,
+        height=cover.height,
+        seed=composed.seed,
+        total_images=composed.summary.total_images_placed,
+        message=composed.summary.user_message,
+    )
+
+
+@router.get("/fonts", response_model=FontListResponse)
+def list_fonts_job() -> FontListResponse:
+    """The fonts a cover's title can use: Pasteup's own, then those installed here."""
+    return FontListResponse(
+        fonts=[FontOption(id=font.id, name=font.name, source=font.source) for font in list_fonts()],
+        default_title_font=DEFAULT_TITLE_FONT,
+        default_text_font=DEFAULT_TEXT_FONT,
+    )
 
 
 
@@ -453,6 +522,8 @@ def _make_covers_for_bundles(
                 collage_template=payload.collage_template,
                 image_fit=payload.image_fit,
                 options=_OutputOptions.from_payload(payload),
+                cover_title=payload.cover_title,
+                seed=payload.seed,
             )
         )
     generated_folders = sum(1 for result in bundle_results if result.success and result.pages_generated > 0)
@@ -747,6 +818,8 @@ def _generate_cover_collage_batch_result(
     collage_template,
     image_fit,
     options: _OutputOptions | None = None,
+    cover_title: CoverTitleOptions | None = None,
+    seed: int | None = None,
 ) -> BatchCoverCollageResult:
     bundle_output = _build_batch_bundle_output_path(
         created_root=created_root,
@@ -761,6 +834,8 @@ def _generate_cover_collage_batch_result(
         collage_template=collage_template,
         image_fit=image_fit,
         options=options,
+        cover_title=cover_title,
+        seed=seed,
     )
 
     if isinstance(generation_response, JSONResponse):
@@ -786,6 +861,14 @@ def _generate_cover_collage_batch_result(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ComposedCover:
+    pages: list[Image.Image]
+    summary: CoverCollageSummary
+    geometry: PageGeometry
+    seed: int
+
+
 def _generate_cover_collage_for_single_folder(
     *,
     folder_path: str,
@@ -797,7 +880,57 @@ def _generate_cover_collage_for_single_folder(
     image_fit,
     selected_cover_images: list[str] | None = None,
     options: _OutputOptions | None = None,
+    cover_title: CoverTitleOptions | None = None,
+    seed: int | None = None,
 ):
+    composed = _compose_cover_for_folder(
+        folder_path=folder_path,
+        page_width=page_width,
+        page_height=page_height,
+        collage_template=collage_template,
+        image_fit=image_fit,
+        selected_cover_images=selected_cover_images,
+        options=options,
+        cover_title=cover_title,
+        seed=seed,
+    )
+    if isinstance(composed, JSONResponse):
+        return composed
+    output_files = export_pages(
+        composed.pages,
+        output_path,
+        export_format,
+        filename_prefix="cover_collage",
+        dpi=composed.geometry.dpi,
+    )
+
+    return CoverCollageResponse(
+        success=bool(output_files),
+        total_images=composed.summary.total_images_placed,
+        pages_generated=len(output_files),
+        output_files=output_files,
+        output_path=str(Path(output_path).expanduser()),
+        page_geometry=composed.geometry.description,
+        seed=composed.seed,
+        message=composed.summary.user_message,
+    )
+
+
+def _compose_cover_for_folder(
+    *,
+    folder_path: str,
+    page_width: float,
+    page_height: float,
+    collage_template,
+    image_fit,
+    selected_cover_images: list[str] | None = None,
+    options: _OutputOptions | None = None,
+    cover_title: CoverTitleOptions | None = None,
+    seed: int | None = None,
+    longest_side: int | None = None,
+) -> _ComposedCover | JSONResponse:
+    """A bundle's cover, at the page size or with its longest side ``longest_side``,
+    as a preview is. The same seed gives the same cover at either size."""
     resolved_options = options or _OutputOptions()
     try:
         geometry = resolved_options.geometry(page_width=page_width, page_height=page_height)
@@ -824,6 +957,11 @@ def _generate_cover_collage_for_single_folder(
             content={"message": "No supported image files found (.jpg, .jpeg, .png, .webp)."},
         )
 
+    try:
+        title = _cover_title(cover_title, input_folder)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+
     if selected_cover_images is not None:
         selected_cover_image_names = set(selected_cover_images)
         image_paths = [
@@ -840,33 +978,43 @@ def _generate_cover_collage_for_single_folder(
                 },
             )
 
+    width, height = geometry.width_px, geometry.height_px
+    if longest_side is not None:
+        scale = min(1.0, longest_side / max(width, height))
+        width, height = max(1, round(width * scale)), max(1, round(height * scale))
+    used_seed = seed if seed is not None else random.SystemRandom().randrange(2**32)
     pages, summary = compose_cover_collage(
         image_paths,
-        page_width=geometry.width_px,
-        page_height=geometry.height_px,
+        page_width=width,
+        page_height=height,
+        rng=random.Random(used_seed),
         template=collage_template,
         fitting_mode=image_fit,
         background_clean_mode=resolved_options.background_clean_mode,
         background_tolerance=resolved_options.background_tolerance,
         background_feather=resolved_options.background_feather,
+        title=title,
     )
-    output_files = export_pages(
-        pages,
-        output_path,
-        export_format,
-        filename_prefix="cover_collage",
-        dpi=geometry.dpi,
-    )
+    return _ComposedCover(pages=pages, summary=summary, geometry=geometry, seed=used_seed)
 
-    return CoverCollageResponse(
-        success=bool(output_files),
-        total_images=summary.total_images_placed,
-        pages_generated=len(output_files),
-        output_files=output_files,
-        output_path=str(Path(output_path).expanduser()),
-        page_geometry=geometry.description,
-        message=summary.user_message,
-    )
+
+def _cover_title(options: CoverTitleOptions | None, bundle_folder: Path) -> CoverTitle | None:
+    """The title panel's lines and fonts; a null title or count is the bundle's own."""
+    if options is None:
+        return None
+    fonts = {}
+    for role, font_id in (("title", options.title_font), ("text", options.text_font)):
+        font = find_font(font_id)
+        if font is None:
+            raise ValueError(f"The {role} font isn't on this computer any more. Choose another.")
+        fonts[role] = font
+    title = options.title if options.title is not None else title_from_folder_name(bundle_folder.name)
+    if options.count is not None:
+        count = options.count
+    else:
+        # As the folder check counts them: the PNG folder's, when the bundle has format folders.
+        count = count_line(len(find_bundle_images(bundle_folder).paths))
+    return CoverTitle(title, count, options.subtitle, options.licence, fonts["title"], fonts["text"])
 
 def _generate_for_single_folder(
     *,

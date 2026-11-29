@@ -3,6 +3,7 @@ from typing import Any, Literal
 
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.cover_collage import CoverCollageFittingMode, CoverCollageTemplate
+from pasteup.services.fonts import DEFAULT_TEXT_FONT, DEFAULT_TITLE_FONT
 from pasteup.services.image_facts import ImageFacts, SizeSummary, merge_summaries
 from pasteup.services.upscaler import SCALE_FACTORS
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, MAX_IMAGES_PER_PAGE
@@ -184,6 +185,10 @@ class ScanResponse(BaseModel):
         default=None,
         description="The sizes and DPIs of the images found, read from their files. Null when none was found.",
     )
+    suggested_title: str | None = Field(
+        default=None, description="The cover's title from the folder's name, without its number."
+    )
+    suggested_count: str | None = Field(default=None, description="The cover's count line, as '40 Clipart'.")
 
 
 class BrowseFolderRequest(BaseModel):
@@ -369,6 +374,44 @@ class GenerationResponse(BaseModel):
     message: str
 
 
+class CoverTitleOptions(BaseModel):
+    """The title panel over the cover's centre. Empty lines are left out."""
+
+    title: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The title. Null takes it from the bundle's folder name, without its number.",
+    )
+    count: str | None = Field(
+        default=None, max_length=100, description="The count line. Null gives the bundle's images, as '40 Clipart'."
+    )
+    subtitle: str = Field(default="Clipart Bundle", max_length=100)
+    licence: str = Field(default="Commercial License", max_length=100)
+    title_font: str = Field(default=DEFAULT_TITLE_FONT, description="A font id from GET /api/jobs/fonts.")
+    text_font: str = Field(default=DEFAULT_TEXT_FONT, description="A font id from GET /api/jobs/fonts.")
+
+
+# A cover's images are chosen at random; the same seed chooses the same ones.
+SEED_FIELD = Field(
+    default=None,
+    ge=0,
+    lt=2**32,
+    description="Chooses the cover's images. The same seed gives the same cover; null picks a new one.",
+)
+
+
+class FontOption(BaseModel):
+    id: str
+    name: str = Field(description="The family, and its style unless Regular.")
+    source: Literal["bundled", "installed"]
+
+
+class FontListResponse(BaseModel):
+    fonts: list[FontOption]
+    default_title_font: str
+    default_text_font: str
+
+
 class CoverCollageGenerationRequest(OutputQualityOptions):
     folder_path: str
     output_path: str
@@ -378,6 +421,8 @@ class CoverCollageGenerationRequest(OutputQualityOptions):
     collage_template: CoverCollageTemplate = CoverCollageTemplate.RANDOMIZED_GRID
     image_fit: CoverCollageFittingMode = CoverCollageFittingMode.COVER
     selected_cover_images: list[str] | None = None
+    cover_title: CoverTitleOptions | None = Field(default=None, description="Null makes a cover with no title.")
+    seed: int | None = SEED_FIELD
 
     @field_validator("format", mode="before")
     @classmethod
@@ -399,6 +444,16 @@ class CoverCollageResponse(BaseModel):
     output_files: list[str]
     output_path: str
     page_geometry: str | None = None
+    seed: int | None = Field(default=None, description="The seed the cover was made with, to make it again.")
+    message: str
+
+
+class CoverPreviewResponse(BaseModel):
+    image: str = Field(description="The cover, small, as a data: URL of a JPEG.")
+    width: int
+    height: int
+    seed: int = Field(description="Send it with the cover request to save exactly this cover.")
+    total_images: int
     message: str
 
 
@@ -415,6 +470,10 @@ class BatchCoverCollageGenerationRequest(OutputQualityOptions):
     format: Literal["PNG", "JPG"]
     collage_template: CoverCollageTemplate = CoverCollageTemplate.RANDOMIZED_GRID
     image_fit: CoverCollageFittingMode = CoverCollageFittingMode.COVER
+    cover_title: CoverTitleOptions | None = Field(
+        default=None, description="As for one bundle; a null title or count is each bundle's own."
+    )
+    seed: int | None = SEED_FIELD
 
     @field_validator("selected_subfolders", mode="before")
     @classmethod

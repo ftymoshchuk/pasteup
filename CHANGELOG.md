@@ -18,6 +18,18 @@ All notable changes to Pasteup are recorded here. The format follows
   box is switched off until it's installed.
 
 ### Added
+- Covers have a title panel over their centre: the bundle's title (its folder's
+  name without its number), its count, a subtitle and a small line, each
+  filled in and editable, or left out when emptied. In **Many bundles**, each
+  bundle's title and count are its own. (`cover_title` on the cover requests;
+  #25 asks for this text, on a layout of its own still to come.)
+- The title's font and the text's font can be any of Pasteup's own two or any
+  font installed on the computer, including fonts bought and installed for a
+  shop. The choice is remembered. (`GET /api/jobs/fonts`)
+- The cover is previewed on the page before it's saved, and redrawn as its
+  lines and fonts change; **Shuffle** picks other images, and **Make cover**
+  saves exactly the cover shown. (`POST /api/jobs/preview-cover-collage`,
+  `seed` on the cover requests)
 - **DPI** in **Resize or change format**, where it used to come from step 2's
   page set-up further down. Left empty, each file keeps its own. With **Same
   size**, a PNG or JPG already in its format keeps its pixels exactly and only

@@ -203,6 +203,41 @@ def test_the_check_and_the_result_show_sizes_and_dpi() -> None:
     assert "const dpi = readUpscaleDpi() || largest.dpi;" in script
 
 
+def test_the_cover_tile_asks_for_a_title_and_its_fonts() -> None:
+    """Covers had no title (#25)."""
+    html = INDEX_TEMPLATE.read_text()
+    tile = html[html.index('aria-labelledby="cover-title"') : html.index('id="cover-collage-button"')]
+
+    assert '<input id="cover-title-on" type="checkbox" checked' in tile
+    for field in ("cover-title-text", "cover-count", "cover-subtitle", "cover-licence", "cover-title-font", "cover-text-font"):
+        assert f'id="{field}"' in tile
+    assert 'id="cover-subtitle" type="text" value="Clipart Bundle"' in tile
+    assert 'id="cover-licence" type="text" value="Commercial License"' in tile
+    # Pasteup's own fonts are there before the computer's are read.
+    assert '<select id="cover-title-font" data-default="{{ default_title_font }}">' in tile
+    assert '<img id="cover-preview-image" alt="Preview of the cover" />' in tile
+    assert 'id="cover-shuffle-button"' in html
+
+
+def test_app_js_previews_the_cover_and_saves_the_cover_previewed() -> None:
+    script = APP_JS.read_text()
+
+    assert "cover_title: readCoverTitle()," in script
+    assert script.count("cover_title: readCoverTitle(),") == 2
+    assert "    seed: coverState.seed," in script
+    assert 'postJson("/api/jobs/preview-cover-collage", readCoverCollagePayload())' in script
+    assert "coverState.seed = data.seed;" in script
+    assert 'coverShuffleButton?.addEventListener("click", () => scheduleCoverPreview({ shuffle: true }));' in script
+    # The title and count are the server's suggestion, filled in for each new folder.
+    assert 'coverTitleTextEl.value = result.suggested_title ?? "";' in script
+    assert "applyCoverTitleSuggestion(result, scannedFolderPath);" in script
+    # In Many bundles each bundle's title and count are its own.
+    assert "title: eachBundlesOwn ? null : coverTitleTextEl?.value ?? null," in script
+    assert 'const { ok, data } = await getJson("/api/jobs/fonts");' in script
+    # Only the latest preview is shown.
+    assert "if (requestId !== coverState.requestId) {\n    return;\n  }" in script
+
+
 def test_index_has_a_status_line_for_the_folder_window() -> None:
     html = INDEX_TEMPLATE.read_text()
 

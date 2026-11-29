@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from pasteup import __version__
 from pasteup.services.cover_collage import COVER_COLLAGE_TEMPLATE_OPTIONS
 from pasteup.services.folder_opener import open_button_label
+from pasteup.services.fonts import BUNDLED_FONTS, DEFAULT_TEXT_FONT, DEFAULT_TITLE_FONT
 from pasteup.services.video_exporter import FFMPEG_MISSING, ffmpeg_install_advice, find_ffmpeg
 from pasteup.static_files import static_url
 from mullion import DEFAULT_DPI
@@ -50,6 +51,10 @@ def index(request: Request):
             "open_folder_label": open_button_label(request.client.host if request.client else None),
             # Looked for on each load, so installing ffmpeg needs only a reload.
             "video_unavailable": None if find_ffmpeg() else f"{FFMPEG_MISSING} {ffmpeg_install_advice()}, then reload this page.",
+            # The page lists these at once, and adds the computer's own fonts once read.
+            "bundled_fonts": [{"id": font.id, "name": font.name} for font in BUNDLED_FONTS],
+            "default_title_font": DEFAULT_TITLE_FONT,
+            "default_text_font": DEFAULT_TEXT_FONT,
             "cover_collage_templates": [
                 {"value": value, "name": name, "label": label}
                 for value, name, label in COVER_COLLAGE_TEMPLATE_OPTIONS

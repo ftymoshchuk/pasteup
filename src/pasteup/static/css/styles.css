@@ -710,6 +710,43 @@ select:disabled {
   cursor: pointer;
 }
 
+/* The cover's title panel settings and its preview (step 3). */
+.cover-title-settings {
+  display: grid;
+  gap: 1rem;
+}
+
+.cover-title-settings[hidden] {
+  display: none;
+}
+
+.field-grid--cover-title {
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+}
+
+.cover-preview {
+  margin: 0.8rem 0 0;
+}
+
+.cover-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 2px solid currentColor;
+  border-radius: 0.6rem;
+  background: #fff;
+}
+
+.cover-preview figcaption {
+  margin-top: 0.4rem;
+}
+
+.actions--cover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
 .folder-field .secondary-button {
   flex: none;
   padding-inline: 1rem 1.2rem;

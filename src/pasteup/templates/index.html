@@ -359,6 +359,55 @@
               </select>
             </div>
 
+            <label class="check">
+              <input id="cover-title-on" type="checkbox" checked aria-controls="cover-title-settings" />
+              <span>Put a title on the cover</span>
+            </label>
+            <div id="cover-title-settings" class="cover-title-settings">
+              <div id="cover-title-own" class="field">
+                <label class="field-label" for="cover-title-text">Title</label>
+                <input id="cover-title-text" type="text" maxlength="200" autocomplete="off" aria-describedby="cover-title-help" />
+              </div>
+              <div class="field-grid field-grid--cover-title">
+                <div id="cover-count-own" class="field">
+                  <label class="field-label" for="cover-count">Count</label>
+                  <input id="cover-count" type="text" maxlength="100" autocomplete="off" aria-describedby="cover-title-help" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cover-subtitle">Subtitle</label>
+                  <input id="cover-subtitle" type="text" value="Clipart Bundle" maxlength="100" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cover-licence">Small line</label>
+                  <input id="cover-licence" type="text" value="Commercial License" maxlength="100" autocomplete="off" />
+                </div>
+              </div>
+              <div class="field-grid field-grid--cover-title">
+                <div class="field">
+                  <label class="field-label" for="cover-title-font">Title font</label>
+                  <select id="cover-title-font" data-default="{{ default_title_font }}">
+                    {% for font in bundled_fonts %}
+                    <option value="{{ font.id }}"{% if font.id == default_title_font %} selected{% endif %}>{{ font.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cover-text-font">Text font</label>
+                  <select id="cover-text-font" data-default="{{ default_text_font }}">
+                    {% for font in bundled_fonts %}
+                    <option value="{{ font.id }}"{% if font.id == default_text_font %} selected{% endif %}>{{ font.name }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+              <p id="cover-title-help" class="field-help">Filled in from the folder's name and its images. Change any line, or empty it to leave it out. Fonts include every font installed on this computer.</p>
+            </div>
+
+            <figure id="cover-preview" class="cover-preview" hidden>
+              <img id="cover-preview-image" alt="Preview of the cover" />
+              <figcaption id="cover-preview-status" class="field-help" role="status" aria-live="polite"></figcaption>
+            </figure>
+
             <details class="disclosure">
               <summary>Only use certain images</summary>
               <div class="disclosure__body field">
@@ -368,7 +417,10 @@
               </div>
             </details>
 
-            <button id="cover-collage-button" class="secondary-button" type="button" disabled>Make cover</button>
+            <div class="actions actions--cover">
+              <button id="cover-shuffle-button" class="secondary-button" type="button" disabled aria-describedby="cover-preview-status">Shuffle</button>
+              <button id="cover-collage-button" class="secondary-button" type="button" disabled>Make cover</button>
+            </div>
           </article>
         </div>
       </section>
