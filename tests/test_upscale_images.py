@@ -174,8 +174,8 @@ def test_upscaling_again_replaces_what_the_last_run_made(tmp_path: Path) -> None
         assert png.size == (160, 120)
 
 
-@pytest.mark.parametrize("scale", [1, 5, 2.5])
-def test_the_scale_must_be_2_3_or_4(tmp_path: Path, scale: float) -> None:
+@pytest.mark.parametrize("scale", [0, 5, 2.5])
+def test_the_scale_must_be_1_2_3_or_4(tmp_path: Path, scale: float) -> None:
     response = client.post(
         "/api/jobs/upscale-images",
         json={"folder_path": str(tmp_path), "output_path": str(tmp_path / "out"), "scale": scale},

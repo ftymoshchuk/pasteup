@@ -16,8 +16,8 @@ const GENERATION_MODES = {
     helpText: "Point Pasteup at the folder that holds one bundle's images.",
     modeStepCopy: "Counts your images and checks they can be read.",
     folderStepCopy: "Results go in a ---Created--- folder next to it, or in another folder you choose.",
-    outputStepCopy: "Preview sheets of every image, a cover for the listing, or upscaled copies of the images.",
-    outputHintReady: "Ready! Make preview sheets, a cover or upscaled images.",
+    outputStepCopy: "Preview sheets of every image, or a cover for the listing.",
+    outputHintReady: "Ready! Make preview sheets or a cover.",
   },
   batch: {
     inputLabel: "Folder of bundles",
@@ -31,7 +31,7 @@ const GENERATION_MODES = {
     helpText: "Point Pasteup at a folder with one folder inside per bundle.",
     modeStepCopy: "Lists the bundle folders inside and checks each one.",
     folderStepCopy: "Each bundle gets a folder of its own inside a ---Created--- folder next to it, or inside another folder you choose.",
-    outputStepCopy: "Preview sheets, a cover or upscaled images for every bundle you checked.",
+    outputStepCopy: "Preview sheets or a cover for every bundle you checked.",
     outputHintReady: "Ready! Make images for the checked bundles.",
   },
 };
@@ -69,6 +69,8 @@ const showcaseSettingsEl = document.getElementById("showcase-settings");
 const sheetsCopyEl = document.getElementById("sheets-copy");
 
 const upscaleScaleEl = document.getElementById("upscale-scale");
+const upscaleSaveAsEl = document.getElementById("upscale-save-as");
+const quickJobsSectionEl = document.getElementById("quick-jobs-section");
 
 const scanButton = document.getElementById("scan-button");
 const generateButton = document.getElementById("generate-button");
@@ -93,6 +95,8 @@ const videoSettingsEl = document.getElementById("video-settings");
 const backgroundCleanSettingsEl = document.getElementById("background-clean-settings");
 const browseFolderButton = document.getElementById("browse-folder-button");
 const browseOutputButton = document.getElementById("browse-output-button");
+// Only on the page where Pasteup can open folders for this browser.
+const openOutputButton = document.getElementById("open-output-button");
 const folderBrowserEl = document.getElementById("folder-browser");
 const folderBrowserTitleEl = document.getElementById("folder-browser-title");
 const folderBrowserPlacesEl = document.getElementById("folder-browser-places");
@@ -102,6 +106,7 @@ const folderBrowserListEl = document.getElementById("folder-browser-list");
 const folderBrowserStatusEl = document.getElementById("folder-browser-status");
 const folderBrowserCancelButton = document.getElementById("folder-browser-cancel");
 const folderBrowserChooseButton = document.getElementById("folder-browser-choose");
+const folderWindowStatusEl = document.getElementById("folder-window-status");
 
 const generationState = {
   mode: document.querySelector('input[name="generation-mode"]:checked')?.value || "single",
@@ -577,16 +582,25 @@ function buildBatchCoverCollagePayload() {
   };
 }
 
+// Scale 1 keeps the size: only the format changes.
 function readUpscaleScale() {
-  return Number(upscaleScaleEl?.value) || 2;
+  const scale = Number(upscaleScaleEl?.value);
+  return Number.isFinite(scale) && scale >= 1 ? scale : 2;
 }
 
-// Upscaling uses only the DPI from step 2: the images keep their own shape.
+function readUpscaleSaveAs() {
+  return ["both", "png", "jpg"].includes(upscaleSaveAsEl?.value) ? upscaleSaveAsEl.value : "both";
+}
+
+const SAVE_AS_NAMES = { both: "PNG and JPG", png: "PNG", jpg: "JPG" };
+
+// Resizing uses only the DPI from step 2: the images keep their own shape.
 function readUpscalePayload() {
   return {
     folder_path: readWorkingFolderPath(),
     output_path: outputFolderEl.value.trim(),
     scale: readUpscaleScale(),
+    save_as: readUpscaleSaveAs(),
     dpi: readOutputQualitySettings().dpi,
   };
 }
@@ -597,6 +611,7 @@ function buildBatchUpscalePayload() {
     created_output_root_path: outputFolderEl.value.trim(),
     selected_subfolders: getSelectedBatchFolderPaths(),
     scale: readUpscaleScale(),
+    save_as: readUpscaleSaveAs(),
     dpi: readOutputQualitySettings().dpi,
   };
 }
@@ -658,6 +673,7 @@ function readOutputSourceFolder() {
 function syncDerivedOutputPath() {
   const sourceFolderPath = readOutputSourceFolder();
   outputFolderEl.value = rememberedOutputFor(sourceFolderPath) || buildDerivedOutputPath(sourceFolderPath);
+  updateOpenOutputButton();
 }
 
 // "Saves to" is a ---Created--- folder beside the folder scanned, unless
@@ -709,6 +725,7 @@ async function applyChosenOutputFolder() {
   if (!outputFolderEl.value.trim()) {
     outputFolderEl.value = buildDerivedOutputPath(sourceFolderPath);
   }
+  updateOpenOutputButton();
   rememberOutputFor(sourceFolderPath, outputFolderEl.value.trim());
 
   if (
@@ -904,9 +921,12 @@ function getCoverCollageButtonLabel() {
 
 function getUpscaleButtonLabel() {
   const { selectedCount } = getBatchGenerationSelectionDetails();
-  return generationState.mode === "batch" && selectedCount > 0
-    ? `Upscale ${pluralize(selectedCount, "bundle")}`
-    : "Upscale images";
+  const bundles = generationState.mode === "batch" && selectedCount > 0 ? pluralize(selectedCount, "bundle") : "";
+  if (readUpscaleScale() === 1) {
+    const formats = SAVE_AS_NAMES[readUpscaleSaveAs()];
+    return bundles ? `Save ${bundles} as ${formats}` : `Save as ${formats}`;
+  }
+  return bundles ? `Upscale ${bundles}` : "Upscale images";
 }
 
 function getGenerationStatusMessage() {
@@ -968,7 +988,13 @@ function updateOutputActionState() {
     : generationState.singleFolderReady;
 
   // Ready on the same terms as a cover: it too takes every image as it is.
+  // Offered in step 1, once the folder checks out, so making bigger images or
+  // another format doesn't wait on the page set-up.
   const upscaleReady = coverCollageReady;
+  if (quickJobsSectionEl) {
+    quickJobsSectionEl.hidden = !upscaleReady;
+    quickJobsSectionEl.classList.toggle("hidden", !upscaleReady);
+  }
 
   generateButton.textContent = getGenerationButtonLabel();
   coverCollageButton.textContent = getCoverCollageButtonLabel();
@@ -1236,18 +1262,25 @@ function renderListSection(title, items, emptyMessage = "", { limit = 8 } = {}) 
   `;
 }
 
-function renderPathSection(title, pathValue, copyLabel) {
+// A folder's path also gets an Open button, where Pasteup can open folders.
+function renderPathSection(title, pathValue, copyLabel, { folder = false } = {}) {
   if (!pathValue) {
     return "";
   }
 
+  const openLabel = folder ? openOutputButton?.dataset.openLabel : "";
+  const openButton = openLabel
+    ? `<button class="copy-button open-folder-button" type="button" data-open-folder="${escapeHtml(pathValue)}" aria-label="${escapeHtml(`${openLabel}: ${title}`)}">Open</button>`
+    : "";
   return `
     <section class="result-section">
       <h3>${escapeHtml(title)}</h3>
       <div class="result-path">
         <code>${escapeHtml(pathValue)}</code>
         <button class="copy-button" type="button" data-copy="${escapeHtml(pathValue)}" aria-label="${escapeHtml(copyLabel)}">Copy</button>
+        ${openButton}
       </div>
+      <p class="result-path__note" role="status"></p>
     </section>
   `;
 }
@@ -1440,7 +1473,7 @@ function renderBatchFolderOutcomeSection(results, kind, scale) {
       // out for its name is not, as its twin gave both formats.
       const tooLargeCount = Array.isArray(result.too_large_files) ? result.too_large_files.length : 0;
       return [
-        `${folderName}: ${pluralize(result.total_images ?? 0, "image")} upscaled`,
+        `${folderName}: ${pluralize(result.total_images ?? 0, "image")} ${scale === 1 ? "saved" : "upscaled"}`,
         tooLargeCount > 0 ? `${tooLargeCount} too big to upscale ${scale}x` : "",
         result.images_skipped > 0 ? `${pluralize(result.images_skipped, "file")} unreadable` : "",
       ].filter(Boolean).join(", ");
@@ -1471,7 +1504,7 @@ function renderBatchSummary(result, kind) {
     : bundleResult?.success && (isCover || (bundleResult.pages_generated ?? 0) > 0)));
   const doneCount = doneResults.length;
   const totalCount = result.processed_folders ?? bundleResults.length;
-  const outputName = { cover: "covers", upscale: "upscaled images" }[kind] || "preview sheets";
+  const outputName = { cover: "covers", upscale: result.scale === 1 ? "images" : "upscaled images" }[kind] || "preview sheets";
   // The box may be unticked by now: a reload resets it while a batch runs on.
   const requestedPreviewVideo = kind === "sheets"
     && (Boolean(createPreviewVideoEl?.checked) || bundleResults.some((bundleResult) => bundleResult.video_created));
@@ -1486,7 +1519,7 @@ function renderBatchSummary(result, kind) {
   } else if (isUpscale) {
     summaryRows = [
       { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
-      { label: "Images upscaled", value: pluralize(sum("total_images"), "image") },
+      { label: result.scale === 1 ? "Images saved" : "Images upscaled", value: pluralize(sum("total_images"), "image") },
     ];
   } else {
     summaryRows = [
@@ -1514,7 +1547,7 @@ function renderBatchSummary(result, kind) {
     summaryRows,
     sections: [
       renderBatchFolderOutcomeSection(bundleResults, kind, result.scale),
-      renderPathSection("Saved in", result.created_output_root_path || "", "Copy the folder path"),
+      renderPathSection("Saved in", result.created_output_root_path || "", "Copy the folder path", { folder: true }),
     ],
   });
 }
@@ -1549,17 +1582,28 @@ function describeSameNameFiles(names, ownFormat = false) {
     : `${names.length} files were left out because an image with the same name in another format gave both the PNG and the JPG: ${names.join(", ")}.`;
 }
 
+function describeSavedFormats(result) {
+  if (result.own_format) {
+    return "each in its own format";
+  }
+  return { png: "as PNGs", jpg: "as JPGs" }[result.save_as] || "each as a PNG and a JPG";
+}
+
 function renderUpscaleSummary(result) {
   const imageCount = result.total_images ?? 0;
   const tooLarge = Array.isArray(result.too_large_files) ? result.too_large_files : [];
   const sameName = Array.isArray(result.same_name_files) ? result.same_name_files : [];
+  const sameSize = result.scale === 1;
+  const done = sameSize
+    ? `Saved ${pluralize(imageCount, "image")} at the same size`
+    : `Upscaled ${pluralize(imageCount, "image")} ${result.scale}x`;
 
   renderResultCard(generationResultEl, {
     tone: imageCount > 0 ? "success" : "warning",
     badgeLabel: imageCount > 0 ? "Done" : "Nothing made",
     message: imageCount > 0
-      ? `Upscaled ${pluralize(imageCount, "image")} ${result.scale}x, ${result.own_format ? "each in its own format" : "each as a PNG and a JPG"}.`
-      : "No images were upscaled.",
+      ? `${done}, ${describeSavedFormats(result)}.`
+      : `No images were ${sameSize ? "saved" : "upscaled"}.`,
     notes: [
       result.images_skipped > 0 ? `Skipped ${pluralize(result.images_skipped, "file")} that couldn't be read.` : "",
       describeTooLargeToUpscale(tooLarge, result.scale),
@@ -1567,8 +1611,8 @@ function renderUpscaleSummary(result) {
     ],
     sections: imageCount > 0
       ? [
-        renderPathSection("PNG files", result.png_folder, "Copy the PNG folder path"),
-        renderPathSection("JPG files", result.jpg_folder, "Copy the JPG folder path"),
+        renderPathSection("PNG files", result.png_folder, "Copy the PNG folder path", { folder: true }),
+        renderPathSection("JPG files", result.jpg_folder, "Copy the JPG folder path", { folder: true }),
       ]
       : [],
   });
@@ -1600,7 +1644,7 @@ function renderGenerationSummary(result, kind = "sheets") {
       summaryRows: [pageSizeRow],
       sections: [
         renderListSection("Files", outputFiles.map(fileName)),
-        renderPathSection("Saved in", outputPath, "Copy the folder path"),
+        renderPathSection("Saved in", outputPath, "Copy the folder path", { folder: true }),
       ],
     });
     return;
@@ -1628,7 +1672,7 @@ function renderGenerationSummary(result, kind = "sheets") {
     sections: [
       renderListSection("Files", outputFiles.map(fileName)),
       renderPathSection("Preview video", videoFilePath, "Copy the video path"),
-      pagesGenerated > 0 ? renderPathSection("Saved in", outputPath, "Copy the folder path") : "",
+      pagesGenerated > 0 ? renderPathSection("Saved in", outputPath, "Copy the folder path", { folder: true }) : "",
     ],
   });
 }
@@ -1677,8 +1721,46 @@ generationModeEls.forEach((modeEl) => {
 
 backgroundCleanModeEl?.addEventListener("change", updateBackgroundCleanControls);
 
+// Opens a folder in Finder, File Explorer or the desktop's file manager, and
+// says why not when it can't: as for a "Saves to" folder not made yet.
+async function openFolder(folderPath) {
+  const { ok, data, errorMessage } = await postJson("/api/jobs/open-folder", { folder_path: folderPath });
+  if (!ok) {
+    return { opened: false, message: errorMessage, isError: true };
+  }
+  return { opened: data.status === "opened", message: data.message || "", isError: data.status === "unavailable" };
+}
+
+openOutputButton?.addEventListener("click", async () => {
+  const { message, isError } = await openFolder(outputFolderEl.value.trim());
+  showFolderWindowStatus(message, { isError });
+});
+
+function updateOpenOutputButton() {
+  if (openOutputButton) {
+    openOutputButton.disabled = !outputFolderEl.value.trim();
+  }
+}
+
 // Paths are long and fiddly to select by hand.
 document.addEventListener("click", async (event) => {
+  const openButton = event.target.closest?.(".open-folder-button");
+  if (openButton) {
+    const { opened, message, isError } = await openFolder(openButton.dataset.openFolder || "");
+    const noteEl = openButton.closest(".result-section")?.querySelector(".result-path__note");
+    if (noteEl) {
+      noteEl.textContent = message;
+      noteEl.classList.toggle("status-error", isError);
+    }
+    if (opened) {
+      openButton.textContent = "Opened";
+      setTimeout(() => {
+        openButton.textContent = "Open";
+      }, 1800);
+    }
+    return;
+  }
+
   const button = event.target.closest?.(".copy-button");
   if (!button) {
     return;
@@ -1924,9 +2006,7 @@ function openFolderBrowser(target = "input") {
   }
 
   folderBrowserState.target = target;
-  folderBrowserTitleEl.textContent = target === "output"
-    ? "Choose where results are saved"
-    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+  folderBrowserTitleEl.textContent = describeFolderToChoose(target);
   folderBrowserState.path = "";
   folderBrowserState.parentPath = null;
   folderBrowserState.breadcrumbs = [];
@@ -1937,11 +2017,21 @@ function openFolderBrowser(target = "input") {
   folderBrowserStatusEl.textContent = "Opening…";
   folderBrowserChooseButton.disabled = true;
   folderBrowserEl.showModal();
-  // A typed path is where browsing starts, so it works as a shortcut too. One
-  // not made yet, as a ---Created--- folder may not be, opens the nearest
-  // folder above it that is.
+  showFolderInBrowser(folderToStartFrom(target));
+}
+
+function describeFolderToChoose(target) {
+  return target === "output"
+    ? "Choose where results are saved"
+    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+}
+
+// A typed path is where browsing starts, so it works as a shortcut too. One
+// not made yet, as a ---Created--- folder may not be, opens the nearest folder
+// above it that is.
+function folderToStartFrom(target) {
   const typedPath = target === "output" ? outputFolderEl.value.trim() : readMainInputFolderPath();
-  showFolderInBrowser(typedPath || folderBrowserState.lastPath);
+  return typedPath || folderBrowserState.lastPath;
 }
 
 async function showFolderInBrowser(folderPath, { focusPath = "" } = {}) {
@@ -2067,7 +2157,70 @@ async function useBrowsedFolder() {
   }
 
   folderBrowserEl.close();
-  if (folderBrowserState.target === "output") {
+  await useChosenFolder(folderBrowserState.target, chosenPath);
+}
+
+// "Browse…" opens the computer's own folder window: Finder's, File Explorer's,
+// or the desktop's on Linux. Pasteup shows it, since it runs on this computer,
+// and answers once a folder is chosen there. Where it can't show one (no
+// desktop, or a browser on another computer) Pasteup's own folder browser
+// opens instead, straight away from then on.
+const folderWindowState = {
+  unavailable: false,
+};
+
+async function browseForFolder(target) {
+  if (generationState.busy || folderBrowserEl?.open) {
+    return;
+  }
+  if (folderWindowState.unavailable) {
+    openFolderBrowser(target);
+    return;
+  }
+
+  let answer = null;
+  // The window opens in front of the browser, but where a system won't allow
+  // that it can open behind it.
+  showFolderWindowStatus("Choose a folder in the window that opened. If you can't see it, it may be behind this one.");
+  await runExclusive(async () => {
+    const { ok, data, errorMessage } = await postJson("/api/jobs/pick-folder", {
+      start_path: folderToStartFrom(target),
+      title: describeFolderToChoose(target),
+    });
+    answer = ok ? data : { status: "failed", message: errorMessage };
+  });
+  showFolderWindowStatus("");
+  if (!answer) {
+    return;
+  }
+
+  if (answer.status === "unavailable") {
+    folderWindowState.unavailable = true;
+    openFolderBrowser(target);
+    return;
+  }
+  if (answer.status === "chosen" && answer.path) {
+    folderBrowserState.lastPath = answer.path;
+    await useChosenFolder(target, answer.path);
+    return;
+  }
+  // Closed without a choice, everything stays as it was; anything else says why.
+  showFolderWindowStatus(answer.message || "", { isError: answer.status !== "cancelled" });
+}
+
+function showFolderWindowStatus(message, { isError = false } = {}) {
+  if (!folderWindowStatusEl) {
+    return;
+  }
+  folderWindowStatusEl.textContent = message;
+  folderWindowStatusEl.classList.toggle("status-error", Boolean(message) && isError);
+}
+
+// A folder chosen in either window goes in its field as if typed there: a
+// bundle folder is then scanned, and a "Saves to" folder remembered.
+async function useChosenFolder(target, chosenPath) {
+  showFolderWindowStatus("");
+  if (target === "output") {
     outputFolderEl.value = chosenPath;
     outputFolderEl.scrollLeft = outputFolderEl.scrollWidth;
     await applyChosenOutputFolder();
@@ -2093,8 +2246,8 @@ async function useBrowsedFolder() {
   }
 }
 
-browseFolderButton?.addEventListener("click", () => openFolderBrowser("input"));
-browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));
+browseFolderButton?.addEventListener("click", () => browseForFolder("input"));
+browseOutputButton?.addEventListener("click", () => browseForFolder("output"));
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 
@@ -2172,9 +2325,10 @@ coverCollageButton?.addEventListener("click", async () => {
 
 async function runUpscale() {
   const scale = readUpscaleScale();
+  const doing = scale === 1 ? `Saving every image as ${SAVE_AS_NAMES[readUpscaleSaveAs()]}` : `Upscaling every image ${scale}x`;
 
   if (generationState.mode !== "batch") {
-    renderPendingResult(generationResultEl, "Working", `Upscaling every image ${scale}x…`);
+    renderPendingResult(generationResultEl, "Working", `${doing}…`);
     revealResult(generationResultEl);
 
     // A second or two an image, so even one bundle shows how far it has got.
@@ -2188,11 +2342,15 @@ async function runUpscale() {
     return;
   }
 
-  renderPendingResult(generationResultEl, "Working", `Upscaling images ${scale}x for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
+  renderPendingResult(generationResultEl, "Working", `${doing} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
   revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/upscale-images-batch", payload);
 }
+
+// The button says what it will do: upscale, or only save in another format.
+upscaleScaleEl?.addEventListener("change", updateOutputActionState);
+upscaleSaveAsEl?.addEventListener("change", updateOutputActionState);
 
 upscaleButton?.addEventListener("click", async () => {
   if (upscaleButton.disabled || !validateDpiSetting()) {
@@ -2352,11 +2510,13 @@ function describeRunHeadline(status) {
     return status.batch ? `Starting on ${pluralize(status.bundles_total, "bundle")}…` : "Starting…";
   }
 
+  // Same-size runs say "Saving images" as their step.
+  const saving = status.kind === "upscale" && status.step === "Saving images";
   if (!status.batch) {
-    return `Upscaling the images in ${status.bundle_name}…`;
+    return `${saving ? "Saving" : "Upscaling"} the images in ${status.bundle_name}…`;
   }
 
-  const doing = { sheets: "Making sheets for", cover: "Making a cover for", upscale: "Upscaling" }[status.kind] || "Working on";
+  const doing = { sheets: "Making sheets for", cover: "Making a cover for", upscale: saving ? "Saving images for" : "Upscaling" }[status.kind] || "Working on";
   return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;
 }
 
@@ -2462,3 +2622,4 @@ inputFolderEl?.addEventListener("change", () => {
   resetCoverCollageIncludeList();
 });
 outputFolderEl?.addEventListener("change", applyChosenOutputFolder);
+outputFolderEl?.addEventListener("input", updateOpenOutputButton);

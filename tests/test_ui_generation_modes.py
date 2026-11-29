@@ -106,8 +106,9 @@ def test_app_js_remembers_saves_to_for_the_folder_scanned() -> None:
     assert "if (outputPath && outputPath !== buildDerivedOutputPath(sourceFolderPath)) {" in script
     assert "localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));" in script
     assert 'outputFolderEl?.addEventListener("change", applyChosenOutputFolder);' in script
-    assert 'browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));' in script
-    assert 'if (folderBrowserState.target === "output") {' in script
+    assert 'browseOutputButton?.addEventListener("click", () => browseForFolder("output"));' in script
+    assert 'await useChosenFolder(folderBrowserState.target, chosenPath);' in script
+    assert 'if (target === "output") {' in script
     # A "Saves to" folder that isn't made yet is no problem to warn about.
     assert 'const notMadeYet = folderBrowserState.target === "output" && listing.missing;' in script
 
@@ -132,19 +133,74 @@ def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
     assert "[scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {" in script
 
 
-def test_index_offers_upscaling_as_an_output_of_its_own() -> None:
+def test_app_js_opens_the_computers_own_folder_window_first() -> None:
+    """Browse opens Finder's or File Explorer's window, not only Pasteup's own browser."""
+    script = APP_JS.read_text()
+    browse = script[script.index("async function browseForFolder(target) {") :]
+    browse = browse[: browse.index("\n}\n")]
+
+    assert 'browseFolderButton?.addEventListener("click", () => browseForFolder("input"));' in script
+    assert 'postJson("/api/jobs/pick-folder", {' in browse
+    assert "start_path: folderToStartFrom(target)," in browse
+    assert "title: describeFolderToChoose(target)," in browse
+    # Buttons are locked while the window is open, and it may be behind the browser.
+    assert "await runExclusive(async () => {" in browse
+    assert "it may be behind this one." in browse
+    # A folder chosen there is used as one chosen in Pasteup's own browser.
+    assert "await useChosenFolder(target, answer.path);" in browse
+    # Where no window can be shown, Pasteup's own browser opens, and from then
+    # on straight away.
+    assert 'if (answer.status === "unavailable") {\n    folderWindowState.unavailable = true;\n    openFolderBrowser(target);' in browse
+    assert "if (folderWindowState.unavailable) {\n    openFolderBrowser(target);" in browse
+    # Closing it changes nothing; anything else says why.
+    assert 'isError: answer.status !== "cancelled"' in browse
+
+
+def test_index_has_a_status_line_for_the_folder_window() -> None:
+    html = INDEX_TEMPLATE.read_text()
+
+    assert '<p id="folder-window-status" class="status-line" role="status" aria-live="polite"></p>' in html
+
+
+def test_index_offers_resizing_and_format_changes_in_step_one() -> None:
+    """Making images bigger, or a JPG of each PNG, used to wait in step 3, behind
+    the page set-up; it is offered once the folder checks out."""
     html = INDEX_TEMPLATE.read_text()
     normalized = _squash_whitespace(html)
-    select = html[html.index('<select id="upscale-scale"') : html.index("</select>", html.index('<select id="upscale-scale"'))]
+    step_one = html[html.index('id="step-1-title"') : html.index('id="scan-result-heading"')]
+    step_three = html[html.index('id="step-3-title"') : html.index('id="generation-result-heading"')]
 
-    assert [f'<option value="{scale}"' in select for scale in (2, 3, 4)] == [True, True, True]
+    assert 'id="quick-jobs-section"' in step_one
+    assert 'id="upscale-button"' in step_one and 'id="upscale-button"' not in step_three
+    # Hidden until a folder checks out.
+    assert '<section id="quick-jobs-section" class="subpanel quick-jobs hidden" hidden' in html
+
+    scale = html[html.index('<select id="upscale-scale"') : html.index("</select>", html.index('<select id="upscale-scale"'))]
+    assert '<option value="1">Same size</option>' in scale
+    assert [f'<option value="{factor}"' in scale for factor in (2, 3, 4)] == [True, True, True]
+    assert '<option value="2" selected>2x bigger</option>' in scale
+    save_as = html[html.index('<select id="upscale-save-as"') : html.index("</select>", html.index('<select id="upscale-save-as"'))]
+    assert '<option value="both" selected>PNG and JPG</option>' in save_as
+    assert '<option value="png">PNG</option>' in save_as
+    assert '<option value="jpg">JPG</option>' in save_as
+
     assert 'button id="upscale-button" class="secondary-button" type="button" disabled>Upscale images</button>' in normalized
-    # Upscaled images used to go in an Upscaled folder, and every image was
-    # saved in both formats; since 0.3.0 neither is so (#23).
-    tile = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
-    assert "Upscaled folder" not in tile
-    assert "Every image made bigger, in a PNG and a JPG folder." in tile
-    assert "A bundle with its own PNG and JPG folders keeps each image in its format." in tile
+    # Upscaled images used to go in an Upscaled folder (before 0.3.0).
+    panel = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
+    assert "Upscaled folder" not in panel
+    assert "A bundle with its own PNG and JPG folders keeps each image in its format." in panel
+    assert "At the same size, an image already in its new format is copied as it is." in panel
+
+
+def test_app_js_shows_the_resize_panel_once_the_folder_checks_out() -> None:
+    script = APP_JS.read_text()
+
+    assert "quickJobsSectionEl.hidden = !upscaleReady;" in script
+    assert "save_as: readUpscaleSaveAs()," in script
+    # The button says what it does: upscale, or only save in another format.
+    assert "return bundles ? `Save ${bundles} as ${formats}` : `Save as ${formats}`;" in script
+    assert 'upscaleScaleEl?.addEventListener("change", updateOutputActionState);' in script
+    assert 'upscaleSaveAsEl?.addEventListener("change", updateOutputActionState);' in script
 
 
 def test_app_js_upscales_one_bundle_or_many() -> None:

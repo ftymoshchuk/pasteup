@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
 from pasteup.services.cover_collage import COVER_COLLAGE_TEMPLATE_OPTIONS
+from pasteup.services.folder_opener import open_button_label
 from mullion import DEFAULT_DPI
 
 # Prefills the input-folder field so a regular workflow does not need retyping on
@@ -35,6 +36,9 @@ def index(request: Request):
                 "page_unit": "px",
                 "dpi": DEFAULT_DPI,
             },
+            # "Open in Finder" and the like, or None where no folder can be
+            # opened for this browser, which then shows no such buttons.
+            "open_folder_label": open_button_label(request.client.host if request.client else None),
             "cover_collage_templates": [
                 {"value": value, "name": name, "label": label}
                 for value, name, label in COVER_COLLAGE_TEMPLATE_OPTIONS

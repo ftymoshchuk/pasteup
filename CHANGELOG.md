@@ -7,6 +7,26 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Browse…** opens your computer's own folder window to choose the bundle
+  folder or **Saves to**: Finder's on macOS, File Explorer's on Windows, and
+  your desktop's on Linux, through `zenity` or `kdialog`. Where it can't show
+  one, as on a computer without a desktop or for a browser on another
+  computer, Pasteup's own folder browser opens as before.
+  (`POST /api/jobs/pick-folder`)
+- **Open in Finder** beside **Saves to** (**Open in File Explorer** on
+  Windows, **Open folder** on Linux), and **Open** beside each folder in
+  **Your files**, show the folder in your file manager.
+  (`POST /api/jobs/open-folder`)
+- Images can keep their size and change only their format, such as a JPG of
+  each PNG, and can be saved as PNG only or JPG only, as well as both.
+  (`scale: 1` and `save_as` on the upscale requests)
+
+### Changed
+- Upscaling has moved from step 3 to step 1, as **Resize or change format**,
+  offered as soon as the folder checks out: making bigger images, or another
+  format, no longer means going past the page set-up and sheets.
+
 ### Fixed
 - The **Upscaled images** tile said results go in an `Upscaled` folder, which
   0.3.0 dropped, and that every image is saved as both PNG and JPG. It now

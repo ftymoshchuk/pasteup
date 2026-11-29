@@ -3,7 +3,7 @@ from typing import Any, Literal
 
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.cover_collage import CoverCollageFittingMode, CoverCollageTemplate
-from pasteup.services.upscaler import UPSCALE_FACTORS
+from pasteup.services.upscaler import SCALE_FACTORS
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, MAX_IMAGES_PER_PAGE
 from mullion import DEFAULT_DPI
 
@@ -154,6 +154,45 @@ class BrowseFolderResponse(BaseModel):
         default=False,
         description="True when the folder asked for doesn't exist, rather than couldn't be opened.",
     )
+
+
+class PickFolderRequest(BaseModel):
+    start_path: str = Field(
+        default="",
+        max_length=4096,
+        description=(
+            "Where the window opens: this folder, or the nearest one above it that exists. "
+            "Blank opens the home folder."
+        ),
+    )
+    title: str = Field(default="Choose a folder", max_length=200, description="The window's title or prompt.")
+
+
+class PickFolderResponse(BaseModel):
+    status: Literal["chosen", "cancelled", "unavailable", "busy"] = Field(
+        description=(
+            "chosen: a folder was chosen, in `path`. cancelled: the window was closed without one. "
+            "busy: a window is open already. unavailable: no window can be shown for this browser, "
+            "so the folder browser (browse-folder) is the way to pick one."
+        ),
+    )
+    path: str = Field(default="", description="The folder chosen; empty unless status is chosen.")
+    message: str = Field(default="", description="Why no folder was chosen, when there is more to say.")
+
+
+class OpenFolderRequest(BaseModel):
+    folder_path: str = Field(max_length=4096, description="The folder to open in the file manager.")
+
+
+class OpenFolderResponse(BaseModel):
+    status: Literal["opened", "missing", "unavailable"] = Field(
+        description=(
+            "opened: the file manager was asked to show it. missing: there is no folder there, "
+            "as before the first images are saved in it. unavailable: no file manager can be "
+            "opened for this browser, which is on another computer, or on this one."
+        ),
+    )
+    message: str = Field(default="", description="Why it wasn't opened.")
 
 
 class SelectedBatchFolderValidationRequest(BaseModel):
@@ -373,27 +412,39 @@ class BatchCoverCollageGenerationResponse(BaseModel):
 
 
 class UpscaleOptions(BaseModel):
-    """How much bigger, and the resolution to stamp; shared by both upscale requests."""
+    """How much bigger, the formats, and the resolution to stamp; shared by both upscale requests."""
 
-    scale: int = Field(default=2, description="How many times bigger each side becomes: 2, 3 or 4.")
+    scale: int = Field(
+        default=2,
+        description="How many times bigger each side becomes: 2, 3 or 4, or 1 to keep the size and change only the format.",
+    )
+    save_as: Literal["both", "png", "jpg"] = Field(
+        default="both",
+        description=(
+            "both: a PNG and a JPG of each image; a bundle with format folders keeps each image in "
+            "its own format. png or jpg: only that format, from the bundle's folder of that format "
+            "when it has one."
+        ),
+    )
     dpi: int = Field(default=DEFAULT_DPI, gt=0, le=1200, description="Resolution stamped into the files.")
 
     @field_validator("scale")
     @classmethod
     def validate_scale(cls, value: int) -> int:
-        if value not in UPSCALE_FACTORS:
-            raise ValueError(f"scale must be one of {', '.join(map(str, UPSCALE_FACTORS))}.")
+        if value not in SCALE_FACTORS:
+            raise ValueError(f"scale must be one of {', '.join(map(str, SCALE_FACTORS))}.")
         return value
 
 
 class UpscaleRequest(UpscaleOptions):
     folder_path: str
-    output_path: str = Field(description="The bundle's output folder; an Upscaled folder is made inside it.")
+    output_path: str = Field(description="The bundle's output folder; PNG and JPG folders are made inside it.")
 
 
 class UpscaleResponse(BaseModel):
     success: bool
     scale: int
+    save_as: Literal["both", "png", "jpg"] = "both"
     total_images: int = Field(description="Images upscaled.")
     own_format: bool = Field(
         default=False,
@@ -446,6 +497,7 @@ class BatchUpscaleResult(BaseModel):
 class BatchUpscaleResponse(BaseModel):
     success: bool
     scale: int
+    save_as: Literal["both", "png", "jpg"] = "both"
     processed_folders: int
     generated_folders: int
     total_detected_folders: int

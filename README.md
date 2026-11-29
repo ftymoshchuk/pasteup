@@ -15,17 +15,25 @@ publishing: cut out by hand and pasted onto a layout board.
   main image.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
-- **Upscaled images:** every image made 2x, 3x or 4x bigger, in a `PNG` and a
-  `JPG` folder: the PNG keeps any transparency, the JPG is on white.
+- **Resize or change format:** every image made 2x, 3x or 4x bigger, or kept
+  at its size in another format, such as a JPG of each PNG. Straight after
+  picking the folder, with no sheets needed. Saved in a `PNG` and a `JPG`
+  folder, or only one: the PNG keeps any transparency, the JPG is on white.
 - **Clean-up:** transparent PNGs land on white instead of black, phone photos
   are turned upright, and near-white backgrounds can be removed.
 - **Batch mode:** process every bundle folder under a parent folder in one go.
 - **Your folders:** a bundle can keep its images loose or in format folders
-  such as `PNG Files` and `JPG Files`, and results can be saved anywhere.
+  such as `PNG Files` and `JPG Files`, and results can be saved anywhere. Pick
+  them in your computer's own folder window, or type or paste their paths, and
+  open the results in Finder or File Explorer from the page.
 
 ## Install
 You need Python 3.11 or newer. Preview videos also need
 [ffmpeg](https://ffmpeg.org/download.html); everything else works without it.
+
+On Linux, **Browse…** uses your desktop's folder window through `zenity` or
+`kdialog`, which most desktops have; without either, it opens Pasteup's own
+folder browser instead.
 
 Install Pasteup as a command of its own with [pipx](https://pipx.pypa.io) or
 [uv](https://docs.astral.sh/uv/), with no virtualenv to manage:
@@ -173,7 +181,8 @@ Default UI values:
 - sheet `layout`: `showcase` in the app; `grid` for API requests that leave it
   out, as before
 - `images_per_page`: `12` (showcase only)
-- upscaling `scale`: `2` (also `3` or `4`)
+- resizing `scale`: `2` (also `1` for the same size, `3` or `4`)
+- resizing `save_as`: `both` (PNG and JPG; also `png` or `jpg`)
 
 Behavior defaults:
 - Scan sample size: first `5` files (`sample_files`) in sorted order.
@@ -229,10 +238,67 @@ Validates a folder and scans for supported image files.
   left out. Empty when the folder has images.
 - `message` (str): summary or error detail.
 
+### `POST /api/jobs/pick-folder`
+Opens the computer's own folder window, and answers once it closes, with the
+folder chosen in it. **Browse…** uses it. A page can't read the path of a
+folder picked with the browser's own file chooser, but Pasteup runs on the same
+computer as the browser, so it shows the window itself: Finder's on macOS
+(through `osascript`), File Explorer's on Windows (through Tk, part of most
+Python installs), and on Linux the desktop's own through `zenity`, or
+`kdialog` on KDE.
+
+**Request body**
+```json
+{
+  "start_path": "~/Pictures/clip-art",
+  "title": "Choose the bundle folder"
+}
+```
+- `start_path` (str, optional): where the window opens: that folder, or the
+  nearest one above it that exists, as a **Saves to** folder may not be made
+  yet. Blank opens the home folder.
+- `title` (str, optional, at most 200 characters): the window's title.
+
+**Response fields**
+- `status` (str): `chosen`, with the folder in `path`; `cancelled` when the
+  window was closed without a choice; `busy` when a window is open already
+  (one at a time); or `unavailable` when none can be shown, as on a computer
+  without a desktop, or for a browser on another computer, where the window
+  would open on the wrong screen. The page then opens its own folder browser
+  (`browse-folder`).
+- `path` (str): the folder chosen; empty unless `status` is `chosen`.
+- `message` (str): why no folder was chosen, when there is more to say.
+
+A window left open for 4 minutes is closed, as `cancelled`, before the browser
+stops waiting for the answer.
+
+### `POST /api/jobs/open-folder`
+Shows a folder in the computer's file manager: Finder on macOS, File Explorer
+on Windows, and on Linux the desktop's own, through `xdg-open`. Behind
+**Open in Finder** beside **Saves to**, and **Open** in **Your files**.
+
+**Request body**
+```json
+{
+  "folder_path": "/path/to/output"
+}
+```
+
+**Response fields**
+- `status` (str): `opened`; `missing` when there is no folder there, as before
+  the first images are saved in it, or the path is a file; or `unavailable`
+  when no file manager can be opened, as for a browser on another computer.
+  The page shows the button only where one can be.
+- `message` (str): why it wasn't opened.
+
+Only folders are opened, never files, which would start the program they
+belong to. On macOS, where an app is a folder too, a folder whose name has a
+suffix, such as `Calculator.app`, is shown selected in Finder, not opened.
+
 ### `POST /api/jobs/browse-folder`
-Lists the folders inside a folder, for the folder browser behind **Browse…**. A
-page can't read the path of a folder picked with the browser's own file
-chooser, so the UI browses through this instead.
+Lists the folders inside a folder, for Pasteup's own folder browser, which
+**Browse…** opens where the computer's own folder window can't be shown
+(`pick-folder` answers `unavailable`).
 
 **Request body**
 ```json
@@ -458,17 +524,19 @@ Makes one cover per bundle folder, as `/generate-all-folders` does for sheets.
 - `message` (str)
 
 ### `POST /api/jobs/upscale-images`
-Makes every image of a bundle bigger, into a `PNG` and a `JPG` folder inside
-`output_path`: `PNG/<name>.png` and `JPG/<name>.jpg`. The PNG keeps any
-transparency; a JPG is on white. Images are resampled with Lanczos, which keeps
-edges smooth but adds no detail.
+Makes every image of a bundle bigger, or keeps its size and changes only its
+format, into a `PNG` and a `JPG` folder inside `output_path`, or only one of
+them: `PNG/<name>.png` and `JPG/<name>.jpg`. The PNG keeps any transparency; a
+JPG is on white. Images are resampled with Lanczos, which keeps edges smooth
+but adds no detail.
 
 - **Images loose in the bundle:** each saved as both a PNG and a JPG, the JPG
-  flattened onto white.
-- **A bundle with format folders**, such as `PNG Files` and `JPG Files`: copied
-  folder by folder, each image in its own format. The PNG folder's images go
-  to `PNG`, the JPG folder's to `JPG`. A bundle with only a PNG folder gets
-  only PNGs.
+  flattened onto white, or only in the format `save_as` names.
+- **A bundle with format folders**, such as `PNG Files` and `JPG Files`: with
+  `save_as` `both`, copied folder by folder, each image in its own format. The
+  PNG folder's images go to `PNG`, the JPG folder's to `JPG`. A bundle with
+  only a PNG folder gets only PNGs. With `png` or `jpg`, the images come from
+  the folder of that format, or from the other when there is none.
 
 **Request body**
 ```json
@@ -476,11 +544,16 @@ edges smooth but adds no detail.
   "folder_path": "/path/to/images",
   "output_path": "/path/to/output",
   "scale": 2,
+  "save_as": "both",
   "dpi": 300
 }
 ```
-- `scale` (`2` | `3` | `4`, default `2`): how many times bigger each side becomes.
-- `dpi` (int, 1-1200, default `300`): stamped into every file.
+- `scale` (`1` | `2` | `3` | `4`, default `2`): how many times bigger each side
+  becomes. `1` keeps the size, to change only the format: an image already in
+  a format it is saved in is then copied as it is, rather than saved again.
+- `save_as` (`both` | `png` | `jpg`, default `both`): the formats to save.
+- `dpi` (int, 1-1200, default `300`): stamped into every file saved, though not
+  into one copied as it is.
 - Each file keeps its image's name, so upscaling again replaces what the last
   run made.
 - Loose files sharing a name in different formats, such as `art.png` and
@@ -490,9 +563,9 @@ edges smooth but adds no detail.
   is left out and named in the response.
 
 **Response fields**
-- `success` (bool): whether any image was upscaled
-- `scale` (int)
-- `total_images` (int): images upscaled
+- `success` (bool): whether any image was saved
+- `scale` (int), `save_as` (str): as asked
+- `total_images` (int): images saved
 - `own_format` (bool): `true` when the bundle has format folders, so each image
   was saved only in its own format
 - `output_path` (str): the output folder
@@ -506,8 +579,9 @@ edges smooth but adds no detail.
 - `message` (str)
 
 ### `POST /api/jobs/upscale-images-batch`
-Upscales each selected bundle into `<created_output_root_path>/<bundle>/PNG`
-and `/JPG`. The output root can sit inside the parent folder, as a `-Done-`
+Upscales or changes the format of each selected bundle, into
+`<created_output_root_path>/<bundle>/PNG` and `/JPG`. It takes `scale` and
+`save_as` as `upscale-images` does. The output root can sit inside the parent folder, as a `-Done-`
 folder does: it is never taken for a bundle.
 
 **Request body**
@@ -517,6 +591,7 @@ folder does: it is never taken for a bundle.
   "created_output_root_path": "/path/to/created-output-root",
   "selected_subfolders": ["/path/to/parent-folder/bundle-a", "/path/to/parent-folder/bundle-b"],
   "scale": 4,
+  "save_as": "both",
   "dpi": 300
 }
 ```
@@ -579,11 +654,13 @@ during a batch goes back to showing its progress.
 1. Run `pasteup`; it opens in your browser.
 2. **Pick your clip art.** Choose **One bundle** (a folder of images) or **Many
    bundles** (a folder with one folder inside per bundle), then click
-   **Browse…**: open folders until you're in the right one, and **Use this
-   folder** scans it. Or type or paste its path and click **Scan folder**.
+   **Browse…** and choose it in the folder window that opens (Finder's on
+   macOS, File Explorer's on Windows); Pasteup scans it straight away. Or type
+   or paste its path and click **Scan folder**.
    Results go in a `---Created---` folder next to it, unless you choose
    another under **Saves to**, by typing or with its own **Browse…**. Pasteup
-   remembers that choice for the folder you scanned.
+   remembers that choice for the folder you scanned. **Open in Finder** (**Open
+   in File Explorer** on Windows, **Open folder** on Linux) shows that folder.
    A bundle can keep its images loose, or in format folders such as
    `PNG Files` and `JPG Files`.
    - One bundle: **Folder check** says how many images it found and how many
@@ -592,8 +669,13 @@ during a batch goes back to showing its progress.
    - Many bundles: every bundle inside is listed, picked and checked in one go.
      Untick any you want to skip. A bundle that fails its check can be unticked,
      or fixed and checked again with **Check selected bundles**.
+   - **Resize or change format** then appears, for when bigger images or
+     another format is all you need: pick a **Size** (the same, or 2x, 3x or
+     4x bigger) and what to **Save as** (PNG and JPG, PNG or JPG). Same size
+     and JPG gives a JPG of each PNG (`POST /api/jobs/upscale-images`, or
+     `POST /api/jobs/upscale-images-batch`). No sheets or cover needed.
 3. **Set up the page.** Size, units, DPI and format apply to sheets and covers
-   alike, and DPI to upscaled images too. **Clean up white backgrounds** can
+   alike, and DPI to resized images too. **Clean up white backgrounds** can
    make near-white backgrounds pure white or transparent.
 4. **Make your images.**
    - **Preview sheets:** every image (`POST /api/jobs/generate`, or
@@ -605,15 +687,12 @@ during a batch goes back to showing its progress.
      (`POST /api/jobs/generate-cover-collage`, or
      `POST /api/jobs/generate-cover-collage-batch`). **Only use certain images**
      limits it to the files you name.
-   - **Upscaled images:** every image 2x, 3x or 4x bigger, in `PNG` and `JPG`
-     folders (`POST /api/jobs/upscale-images`, or
-     `POST /api/jobs/upscale-images-batch`). It runs on its own, with no
-     sheets or cover needed.
-   Making images for many bundles, or upscaling, shows which bundle it's on,
+   Making images for many bundles, or resizing, shows which bundle it's on,
    how many are left and how long it has taken. Reloading the page keeps
    showing it.
 5. **Your files** lists what was made and where it was saved; **Copy** puts a
-   path on the clipboard.
+   path on the clipboard, and **Open** shows the folder in Finder or File
+   Explorer.
 
 ---
 
