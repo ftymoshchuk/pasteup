@@ -175,6 +175,34 @@ def test_a_click_into_a_folder_field_opens_the_folder_window() -> None:
     assert ".folder-field input:not(:focus) {\n  cursor: pointer;\n}" in styles
 
 
+def test_resize_has_a_dpi_of_its_own_that_may_be_left_empty() -> None:
+    """It used step 2's DPI, further down the page, and couldn't keep a file's own."""
+    html = INDEX_TEMPLATE.read_text()
+    script = APP_JS.read_text()
+    panel = html[html.index('id="quick-jobs-section"') : html.index('id="upscale-button"')]
+
+    assert '<label class="field-label" for="upscale-dpi">DPI</label>' in panel
+    assert 'id="upscale-dpi" type="number" value="{{ defaults.dpi }}" min="1" max="1200"' in panel
+    assert "Leave it empty to keep each file's own." in panel
+    assert "DPI from step 2" not in panel
+    # Empty is sent as null, which keeps each file's own; both requests send it.
+    assert 'return typed === "" ? null : Number(typed);' in script
+    assert script.count("    dpi: readUpscaleDpi(),") == 2
+    assert "readOutputQualitySettings().dpi" not in script[script.index("function readUpscalePayload") :][:600]
+    assert 'if (upscaleButton.disabled || !validateUpscaleDpi()) {' in script
+
+
+def test_the_check_and_the_result_show_sizes_and_dpi() -> None:
+    script = APP_JS.read_text()
+
+    assert "summaryRows: describeCheckedSizes(result.image_sizes)," in script
+    assert "summaryRows: describeSavedSizes(result.image_sizes, result.dpi ?? null)," in script
+    assert "...describeSavedSizes(result.image_sizes, result.dpi ?? null)," in script
+    # The check's print size follows the DPI typed.
+    assert 'upscaleDpiEl?.addEventListener("input", refreshScanSheetCounts);' in script
+    assert "const dpi = readUpscaleDpi() || largest.dpi;" in script
+
+
 def test_index_has_a_status_line_for_the_folder_window() -> None:
     html = INDEX_TEMPLATE.read_text()
 
@@ -208,7 +236,7 @@ def test_index_offers_resizing_and_format_changes_in_step_one() -> None:
     panel = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
     assert "Upscaled folder" not in panel
     assert "A bundle with its own PNG and JPG folders keeps each image in its format." in panel
-    assert "At the same size, an image already in its new format is copied as it is." in panel
+    assert "At the same size the pixels don't change: an image already in its new format is copied, with only its DPI changed." in panel
 
 
 def test_app_js_shows_the_resize_panel_once_the_folder_checks_out() -> None:

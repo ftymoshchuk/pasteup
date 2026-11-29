@@ -25,6 +25,7 @@ from pasteup.models.schemas import (
     CoverCollageResponse,
     GenerationRequest,
     GenerationResponse,
+    ImageSizes,
     OpenFolderRequest,
     OpenFolderResponse,
     PickFolderRequest,
@@ -61,6 +62,7 @@ from pasteup.services.folder_scanner import (
 from pasteup.services.grid_composer import compose_image_grids
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
+from pasteup.services.image_facts import summarize_image_facts
 from pasteup.services.upscaler import BOTH_FORMATS, upscale_format_folders, upscale_images
 from pasteup.services.video_exporter import build_preview_video
 
@@ -129,6 +131,7 @@ def scan_folder_job(payload: ScanRequest) -> ScanResponse:
         scan_result = scan_folder(
             payload.folder_path,
             leave_out=Path(payload.output_folder_path) if payload.output_folder_path else None,
+            measure=True,
         )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid folder path.") from exc
@@ -142,7 +145,7 @@ def scan_folder_job(payload: ScanRequest) -> ScanResponse:
             message=f"Unable to access folder: {exc}",
     )
 
-    return ScanResponse(**scan_result)
+    return ScanResponse(**{**scan_result, "image_sizes": ImageSizes.from_summary(scan_result["image_sizes"])})
 
 
 @router.post("/browse-folder", response_model=BrowseFolderResponse)
@@ -585,6 +588,8 @@ def _upscale_bundles(
         selected_folders=len(plan.bundles),
         bundle_results=bundle_results,
         created_output_root_path=str(plan.created_root),
+        dpi=payload.dpi,
+        image_sizes=ImageSizes.merged([result.image_sizes for result in bundle_results]),
         message=(
             f"Detected {len(plan.detected_bundles)} eligible folder(s) under the parent. "
             f"Processed {len(plan.bundles)} selected folder(s). "
@@ -632,7 +637,7 @@ def _upscale_single_folder(
     folder_path: str,
     output_path: str,
     scale: int,
-    dpi: int,
+    dpi: int | None,
     save_as: str = "both",
     sources: _UpscaleSources | None = None,
     progress: Progress = NO_PROGRESS,
@@ -684,6 +689,9 @@ def _upscale_single_folder(
         images_skipped=len(summary.unreadable),
         too_large_files=summary.too_large,
         same_name_files=summary.same_name,
+        dpi=dpi,
+        # Read back from the files, so the answer is what the files say.
+        image_sizes=ImageSizes.from_summary(summarize_image_facts(map(Path, summary.output_files))),
         message=summary.user_message,
     )
 
@@ -693,7 +701,7 @@ def _upscale_batch_result(
     bundle_folder: Path,
     created_root: Path,
     scale: int,
-    dpi: int,
+    dpi: int | None,
     save_as: str = "both",
     progress: Progress = NO_PROGRESS,
 ) -> BatchUpscaleResult:
@@ -724,6 +732,7 @@ def _upscale_batch_result(
         images_skipped=response.images_skipped,
         too_large_files=response.too_large_files,
         same_name_files=response.same_name_files,
+        image_sizes=response.image_sizes,
         message=response.message,
     )
 

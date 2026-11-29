@@ -7,6 +7,20 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **DPI** in **Resize or change format**, where it used to come from step 2's
+  page set-up further down. Left empty, each file keeps its own. With **Same
+  size**, a PNG or JPG already in its format keeps its pixels exactly and only
+  the DPI written in it changes: the PNG's pHYs chunk, and the JPG's JFIF
+  header, EXIF resolution and Photoshop resolution where it has them, without
+  saving it again. It used to be copied as it was, so its DPI never changed.
+  (`dpi: null` on the upscale requests keeps each file's own.)
+- The folder check shows the images' sizes in pixels, the DPI they carry now,
+  and how big they print at the DPI in **Resize or change format**.
+- After resizing, the result shows the DPI the files carry and the largest and
+  smallest in pixels, inches and centimetres, read back from the files saved.
+  (`image_sizes` on the scan and upscale answers)
+
 ### Changed
 - A click in the **Bundle folder** or **Saves to** field opens your computer's
   folder window, as **Browse…** does, where it used to only put the cursor

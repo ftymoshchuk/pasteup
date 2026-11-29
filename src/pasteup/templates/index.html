@@ -167,8 +167,13 @@
                 <option value="jpg">JPG</option>
               </select>
             </div>
+            <div class="field">
+              <label class="field-label" for="upscale-dpi">DPI</label>
+              <input id="upscale-dpi" type="number" value="{{ defaults.dpi }}" min="1" max="1200" step="1" inputmode="numeric" aria-describedby="upscale-dpi-help" />
+            </div>
           </div>
-          <p id="upscale-help" class="field-help">Each format goes in a folder of its own in “Saves to”, at the DPI from step 2. A PNG keeps any transparency; a JPG goes on white. A bundle with its own PNG and JPG folders keeps each image in its format. At the same size, an image already in its new format is copied as it is.</p>
+          <p id="upscale-dpi-help" class="field-help">Written into each file, so print software knows its size. Leave it empty to keep each file's own. At the same size the pixels don't change: an image already in its new format is copied, with only its DPI changed.</p>
+          <p id="upscale-help" class="field-help">Each format goes in a folder of its own in “Saves to”. A PNG keeps any transparency; a JPG goes on white. A bundle with its own PNG and JPG folders keeps each image in its format.</p>
 
           <div class="actions">
             <button id="upscale-button" class="secondary-button" type="button" disabled>Upscale images</button>

@@ -70,6 +70,7 @@ const sheetsCopyEl = document.getElementById("sheets-copy");
 
 const upscaleScaleEl = document.getElementById("upscale-scale");
 const upscaleSaveAsEl = document.getElementById("upscale-save-as");
+const upscaleDpiEl = document.getElementById("upscale-dpi");
 const quickJobsSectionEl = document.getElementById("quick-jobs-section");
 
 const scanButton = document.getElementById("scan-button");
@@ -324,7 +325,8 @@ function updateSheetLayoutControls() {
   }
 }
 
-// What the check said about sheets depends on the layout, so it is said again.
+// What the check said about sheets depends on the layout, and its print size
+// on the DPI to upscale at, so it is said again when either changes.
 function refreshScanSheetCounts() {
   if (generationState.busy) {
     return;
@@ -369,6 +371,17 @@ function validateDpiSetting() {
   const { dpi } = readOutputQualitySettings();
   if (!Number.isFinite(dpi) || dpi <= 0 || dpi > 1200) {
     reportSettingsProblem("DPI must be between 1 and 1200.", dpiEl);
+    return false;
+  }
+
+  return true;
+}
+
+// Empty keeps each file's own DPI, so only a number given is checked.
+function validateUpscaleDpi() {
+  const dpi = readUpscaleDpi();
+  if (dpi !== null && (!Number.isInteger(dpi) || dpi <= 0 || dpi > 1200)) {
+    reportSettingsProblem("DPI must be a whole number from 1 to 1200, or empty to keep each file's own.", upscaleDpiEl);
     return false;
   }
 
@@ -594,14 +607,19 @@ function readUpscaleSaveAs() {
 
 const SAVE_AS_NAMES = { both: "PNG and JPG", png: "PNG", jpg: "JPG" };
 
-// Resizing uses only the DPI from step 2: the images keep their own shape.
+// The DPI written into each file, or null to keep each file's own.
+function readUpscaleDpi() {
+  const typed = upscaleDpiEl?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
 function readUpscalePayload() {
   return {
     folder_path: readWorkingFolderPath(),
     output_path: outputFolderEl.value.trim(),
     scale: readUpscaleScale(),
     save_as: readUpscaleSaveAs(),
-    dpi: readOutputQualitySettings().dpi,
+    dpi: readUpscaleDpi(),
   };
 }
 
@@ -612,7 +630,7 @@ function buildBatchUpscalePayload() {
     selected_subfolders: getSelectedBatchFolderPaths(),
     scale: readUpscaleScale(),
     save_as: readUpscaleSaveAs(),
-    dpi: readOutputQualitySettings().dpi,
+    dpi: readUpscaleDpi(),
   };
 }
 
@@ -1418,8 +1436,95 @@ function renderScanSummary(result) {
     badgeLabel: "Ready",
     message: describeFoundImages(imageCount, fullSheets),
     notes: [describeImageFolders(result.image_folders), describeLeftOverTip(imageCount, fullSheets)],
+    summaryRows: describeCheckedSizes(result.image_sizes),
     sections: [renderListSection("First few files", sampleFiles)],
   });
+}
+
+// Sizes and DPI, as read from the files by the server (services/image_facts.py).
+const CM_PER_INCH = 2.54;
+
+function formatLength(value) {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+// No-break spaces keep each measurement on one line: a narrow card breaks at " · ".
+const NBSP = "\u00a0";
+
+function measurement(across, down, unit) {
+  return [across, "×", down, unit].join(NBSP);
+}
+
+function describePixels({ width, height }) {
+  return measurement(width, height, "px");
+}
+
+function describePrintSize({ width, height }, dpi) {
+  const inches = measurement(formatLength(width / dpi), formatLength(height / dpi), "in");
+  const cm = measurement(formatLength((width / dpi) * CM_PER_INCH), formatLength((height / dpi) * CM_PER_INCH), "cm");
+  return `${inches} · ${cm}`;
+}
+
+// "6000 × 6000 px · 20 × 20 in · 50.8 × 50.8 cm" at the DPI the file carries.
+function describeImageSize(size) {
+  const pixels = describePixels(size);
+  return size.dpi > 0 ? `${pixels} · ${describePrintSize(size, size.dpi)}` : `${pixels} · no DPI saved`;
+}
+
+function sameSize(first, second) {
+  return first.width === second.width && first.height === second.height;
+}
+
+function describeDpiCounts(counts, noun) {
+  if (!Array.isArray(counts) || counts.length === 0) {
+    return "";
+  }
+  const name = (dpi) => (dpi ? `${dpi} DPI` : "none saved");
+  if (counts.length === 1) {
+    return name(counts[0].dpi);
+  }
+  return counts.map(({ dpi, files }) => `${name(dpi)} (${pluralize(files, noun)})`).join(", ");
+}
+
+// In the folder check: what the images are now, and how big they print at the
+// DPI "Resize or change format" would give them (or their own, left empty).
+function describeCheckedSizes(sizes) {
+  if (!sizes?.largest || !sizes?.smallest) {
+    return [];
+  }
+  const { smallest, largest } = sizes;
+  const dpi = readUpscaleDpi() || largest.dpi;
+  return [
+    {
+      label: "Sizes",
+      value: sameSize(smallest, largest) ? describePixels(largest) : `${describePixels(smallest)} to ${describePixels(largest)}`,
+    },
+    { label: "DPI now", value: describeDpiCounts(sizes.dpi, "image") },
+    {
+      label: dpi > 0 ? `At ${dpi} DPI` : "Print size",
+      value: dpi > 0 ? `up to ${describePrintSize(largest, dpi)}` : null,
+    },
+  ];
+}
+
+// After upscaling: the DPI the files carry, and the largest and smallest as saved.
+function describeSavedSizes(sizes, requestedDpi) {
+  if (!sizes?.largest || !sizes?.smallest) {
+    return [];
+  }
+  const { smallest, largest } = sizes;
+  const dpi = describeDpiCounts(sizes.dpi, "file");
+  const sizeRows = sameSize(smallest, largest) && smallest.dpi === largest.dpi
+    ? [{ label: "Size", value: describeImageSize(largest) }]
+    : [
+      { label: "Largest", value: describeImageSize(largest) },
+      { label: "Smallest", value: describeImageSize(smallest) },
+    ];
+  return [
+    { label: "DPI", value: requestedDpi === null ? `each file's own: ${dpi}` : dpi },
+    ...sizeRows,
+  ];
 }
 
 // A bundle that keeps each format in a folder of its own ("PNG Files" beside
@@ -1520,6 +1625,7 @@ function renderBatchSummary(result, kind) {
     summaryRows = [
       { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
       { label: result.scale === 1 ? "Images saved" : "Images upscaled", value: pluralize(sum("total_images"), "image") },
+      ...describeSavedSizes(result.image_sizes, result.dpi ?? null),
     ];
   } else {
     summaryRows = [
@@ -1609,6 +1715,7 @@ function renderUpscaleSummary(result) {
       describeTooLargeToUpscale(tooLarge, result.scale),
       describeSameNameFiles(sameName, result.own_format),
     ],
+    summaryRows: describeSavedSizes(result.image_sizes, result.dpi ?? null),
     sections: imageCount > 0
       ? [
         renderPathSection("PNG files", result.png_folder, "Copy the PNG folder path", { folder: true }),
@@ -2373,9 +2480,11 @@ async function runUpscale() {
 // The button says what it will do: upscale, or only save in another format.
 upscaleScaleEl?.addEventListener("change", updateOutputActionState);
 upscaleSaveAsEl?.addEventListener("change", updateOutputActionState);
+// The folder check's print size is at this DPI.
+upscaleDpiEl?.addEventListener("input", refreshScanSheetCounts);
 
 upscaleButton?.addEventListener("click", async () => {
-  if (upscaleButton.disabled || !validateDpiSetting()) {
+  if (upscaleButton.disabled || !validateUpscaleDpi()) {
     return;
   }
 

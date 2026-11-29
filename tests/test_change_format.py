@@ -66,14 +66,16 @@ def test_pngs_get_a_jpg_each_at_the_same_size(tmp_path: Path) -> None:
 
 
 def test_an_image_already_in_that_format_is_copied_as_it_is(tmp_path: Path) -> None:
-    """Saving a JPG again would lose a little more of it each time."""
+    """Saving a JPG again would lose a little more of it each time. With a DPI
+    asked for, only the bytes that hold it change (tests/test_dpi.py)."""
     source = tmp_path / "bundle"
     source.mkdir()
     _photo(source / "photo.jpg")
     _cutout(source / "fox.png")
     output = tmp_path / "out"
 
-    result = _convert(source, output, save_as="both")
+    # No DPI asked for: each keeps its own, so nothing in the file changes.
+    result = _convert(source, output, save_as="both", dpi=None)
 
     assert _files(output) == ["JPG/fox.jpg", "JPG/photo.jpg", "PNG/fox.png", "PNG/photo.png"]
     assert (output / "JPG" / "photo.jpg").read_bytes() == (source / "photo.jpg").read_bytes()
@@ -137,7 +139,7 @@ def test_one_format_from_a_bundle_with_format_folders_comes_from_that_folder(tmp
     bundle = _bundle_with_format_folders(tmp_path)
     output = tmp_path / "out"
 
-    _convert(bundle, output, save_as="jpg")
+    _convert(bundle, output, save_as="jpg", dpi=None)
 
     assert _files(output) == ["JPG/fox.jpg"]
     assert (output / "JPG" / "fox.jpg").read_bytes() == (bundle / "JPG Files" / "fox.jpg").read_bytes()

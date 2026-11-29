@@ -16,8 +16,10 @@ publishing: cut out by hand and pasted onto a layout board.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
 - **Resize or change format:** every image made 2x, 3x or 4x bigger, or kept
-  at its size in another format, such as a JPG of each PNG. Straight after
-  picking the folder, with no sheets needed. Saved in a `PNG` and a `JPG`
+  at its size in another format, such as a JPG of each PNG, or set to 300 DPI
+  with its pixels untouched. Straight after picking the folder, with no sheets
+  needed. The folder check and the result show each size in pixels, inches
+  and centimetres, and the DPI the files carry. Saved in a `PNG` and a `JPG`
   folder, or only one: the PNG keeps any transparency, the JPG is on white.
 - **Clean-up:** transparent PNGs land on white instead of black, phone photos
   are turned upright, and near-white backgrounds can be removed.
