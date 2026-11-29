@@ -7,15 +7,7 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-- A preview video could fail on a Mac with ffmpeg installed: Pasteup looked for
-  it only on PATH, which a Pasteup started from a launcher may not share with
-  Terminal. It now also looks where Homebrew and MacPorts put it. An ffmpeg
-  built without libx264 uses Apple's encoder or OpenH264 instead of failing
-  with "Unknown encoder".
-- Without ffmpeg, the page says so beside **Also make a preview video**, with
-  the command to install it, instead of only after the sheets are made; the
-  box is switched off until it's installed.
+## [0.5.0] - 2026-11-29
 
 ### Added
 - Covers have a title panel over their centre: the bundle's title (its folder's
@@ -31,19 +23,22 @@ All notable changes to Pasteup are recorded here. The format follows
   saves exactly the cover shown. (`POST /api/jobs/preview-cover-collage`,
   `seed` on the cover requests)
 - **DPI** in **Resize or change format**, where it used to come from step 2's
-  page set-up further down. Left empty, each file keeps its own. With **Same
-  size**, a PNG or JPG already in its format keeps its pixels exactly and only
-  the DPI written in it changes: the PNG's pHYs chunk, and the JPG's JFIF
-  header, EXIF resolution and Photoshop resolution where it has them, without
-  saving it again. It used to be copied as it was, so its DPI never changed.
-  (`dpi: null` on the upscale requests keeps each file's own.)
+  page set-up further down. Left empty, each file keeps its own. (`dpi: null`
+  on the upscale requests)
 - The folder check shows the images' sizes in pixels, the DPI they carry now,
   and how big they print at the DPI in **Resize or change format**.
 - After resizing, the result shows the DPI the files carry and the largest and
   smallest in pixels, inches and centimetres, read back from the files saved.
   (`image_sizes` on the scan and upscale answers)
+- The footer names the version of Pasteup that served the page, so a tab
+  still showing an older Pasteup, one left running after an upgrade, says so.
 
 ### Changed
+- With **Same size**, a PNG or JPG already in its format now gets the DPI
+  asked for, keeping its pixels exactly: only the DPI written in it changes
+  (the PNG's pHYs chunk; the JPG's JFIF header, EXIF resolution and Photoshop
+  resolution where it has them), without saving it again. It used to be copied
+  as it was, so its DPI never changed. Send `dpi: null` to copy it as before.
 - A click in the **Bundle folder** or **Saves to** field opens your computer's
   folder window, as **Browse…** does, where it used to only put the cursor
   there. Once the field has the cursor, a click places it as before, so a path
@@ -51,16 +46,21 @@ All notable changes to Pasteup are recorded here. The format follows
   field with Tab.
 
 ### Fixed
+- A preview video could fail on a Mac with ffmpeg installed: Pasteup looked for
+  it only on PATH, which a Pasteup started from a launcher may not share with
+  Terminal. It now also looks where Homebrew and MacPorts put it. An ffmpeg
+  built without libx264 uses Apple's encoder or OpenH264 instead of failing
+  with "Unknown encoder".
+- Without ffmpeg, the page says so beside **Also make a preview video**, with
+  the command to install it, instead of only after the sheets are made; the
+  box is switched off until it's installed.
 - After an upgrade, the page could go on running the previous version's
   script until the browser's copy of it expired, with nothing to say so: a
   click in **Bundle folder** only put the cursor there, as before. The page
   now asks for its script and style sheet by an address that changes with
   their contents, and Pasteup tells the browser to check its files before
   reusing them; one that hasn't changed is not sent again.
-
-### Added
-- The footer names the version of Pasteup that served the page, so a tab
-  still showing an older Pasteup, one left running after an upgrade, says so.
+- A JPG whose EXIF has no resolution reads as carrying no DPI, not as 72 DPI.
 
 ## [0.4.0] - 2026-11-29
 
@@ -164,7 +164,8 @@ The first release on PyPI.
   already running and moves to a free port when another program has 8000.
   `pasteup --shortcut` makes a double-click launcher.
 
-[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.1.0...v0.2.0
