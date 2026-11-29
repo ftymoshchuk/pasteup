@@ -94,3 +94,18 @@ def test_the_footer_names_the_version_that_served_the_page() -> None:
     footer = client.get("/").text.split('<footer class="site-footer">', 1)[1]
 
     assert f"Pasteup {__version__} runs on your computer" in footer
+
+
+def test_without_ffmpeg_the_page_says_so_before_anything_is_made(monkeypatch) -> None:
+    """The seller used to find out only when the video failed after the sheets."""
+    monkeypatch.setattr("pasteup.routes.ui.find_ffmpeg", lambda: None)
+    html = client.get("/").text
+    checkbox = html[html.index('<input id="create-preview-video"') :]
+    checkbox = checkbox[: checkbox.index("/>")]
+
+    assert " disabled" in checkbox
+    assert '<p id="video-unavailable" class="field-help status-error">Preview videos need ffmpeg' in html
+
+    monkeypatch.setattr("pasteup.routes.ui.find_ffmpeg", lambda: "/opt/homebrew/bin/ffmpeg")
+    html = client.get("/").text
+    assert 'id="video-unavailable"' not in html

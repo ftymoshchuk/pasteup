@@ -311,10 +311,13 @@
               <span>Include a part-filled last page</span>
             </label>
             <label class="check">
-              <input id="create-preview-video" type="checkbox" aria-describedby="create-preview-video-help" />
+              <input id="create-preview-video" type="checkbox" aria-describedby="create-preview-video-help{% if video_unavailable %} video-unavailable{% endif %}"{% if video_unavailable %} disabled{% endif %} />
               <span>Also make a preview video</span>
             </label>
             <p id="create-preview-video-help" class="field-help">An MP4 slideshow of the sheets, made at the same time.</p>
+            {% if video_unavailable %}
+            <p id="video-unavailable" class="field-help status-error">{{ video_unavailable }}</p>
+            {% endif %}
             <div id="video-settings" class="field-grid" hidden>
               <div class="field">
                 <label class="field-label" for="video-duration-seconds">Length (seconds)</label>

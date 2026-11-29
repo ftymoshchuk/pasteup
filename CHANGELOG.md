@@ -7,6 +7,16 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A preview video could fail on a Mac with ffmpeg installed: Pasteup looked for
+  it only on PATH, which a Pasteup started from a launcher may not share with
+  Terminal. It now also looks where Homebrew and MacPorts put it. An ffmpeg
+  built without libx264 uses Apple's encoder or OpenH264 instead of failing
+  with "Unknown encoder".
+- Without ffmpeg, the page says so beside **Also make a preview video**, with
+  the command to install it, instead of only after the sheets are made; the
+  box is switched off until it's installed.
+
 ### Added
 - **DPI** in **Resize or change format**, where it used to come from step 2's
   page set-up further down. Left empty, each file keeps its own. With **Same

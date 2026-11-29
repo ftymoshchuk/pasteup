@@ -1,10 +1,18 @@
-"""Service for building preview videos from exported page images."""
+"""Service for building preview videos from exported page images.
+
+Videos are encoded by ffmpeg, which the seller installs; everything else in
+Pasteup works without it. It is looked for on PATH, then where Homebrew and
+MacPorts put it: a Pasteup started from a launcher or an app can have a shorter
+PATH than the seller's Terminal, without those folders.
+"""
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -24,6 +32,40 @@ MAX_VIDEO_SIDE = 1920
 # share of the video, so the pages fill it rather than the blends between them.
 MAX_TRANSITION_SECONDS = 0.5
 _XFADE_TRANSITIONS = {"crossfade": "fade", "flip": "squeezev"}
+
+# Homebrew on Apple silicon, Homebrew on Intel (and most installers), MacPorts.
+FFMPEG_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin")
+FFMPEG_MISSING = "Preview videos need ffmpeg, which isn't installed on this computer, or isn't where Pasteup looks."
+# H.264, which every listing site and phone plays. libx264 gives the best file
+# for its size; builds made without it (some leave out GPL code) usually have
+# Apple's hardware encoder or Cisco's OpenH264, which need a bitrate instead.
+_H264_ENCODERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("libx264", ()),
+    ("h264_videotoolbox", ("-b:v", "8M")),
+    ("libopenh264", ("-b:v", "8M")),
+)
+
+
+def find_ffmpeg() -> str | None:
+    """The ffmpeg to encode with: on PATH, or in Homebrew's or MacPorts' folder."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for folder in FFMPEG_FOLDERS:
+        candidate = Path(folder) / "ffmpeg"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def ffmpeg_install_advice(platform: str | None = None) -> str:
+    """How to install ffmpeg here, in a line a seller can follow."""
+    platform = platform or sys.platform
+    if platform == "darwin":
+        return "On a Mac, install it with Homebrew (https://brew.sh): brew install ffmpeg"
+    if platform == "win32":
+        return "On Windows, install it with: winget install Gyan.FFmpeg"
+    return "Install it from your system's packages, such as: sudo apt install ffmpeg"
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,9 +112,10 @@ def build_preview_video(
     if transition not in {"none", "crossfade", "flip"}:
         raise ValueError("transition must be one of: 'none', 'crossfade', 'flip'.")
 
-    ffmpeg_binary = shutil.which("ffmpeg")
+    ffmpeg_binary = find_ffmpeg()
     if ffmpeg_binary is None:
-        raise RuntimeError("ffmpeg is required to export preview videos but was not found on PATH")
+        raise RuntimeError(f"{FFMPEG_MISSING} {ffmpeg_install_advice()}, then try again")
+    encoder, encoder_options = _h264_encoder(ffmpeg_binary)
 
     target_dir = Path(output_dir).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -103,7 +146,8 @@ def build_preview_video(
         "-frames:v",
         str(timeline.total_frames),
         "-c:v",
-        "libx264",
+        encoder,
+        *encoder_options,
         "-pix_fmt",
         "yuv420p",
         "-r",
@@ -121,6 +165,28 @@ def build_preview_video(
         raise RuntimeError(f"ffmpeg could not be started: {exc}") from exc
 
     return str(output_path.resolve())
+
+
+def _h264_encoder(ffmpeg_binary: str) -> tuple[str, tuple[str, ...]]:
+    """The first H.264 encoder this ffmpeg has, with the options it needs."""
+    try:
+        listing = subprocess.run(
+            [ffmpeg_binary, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=30, check=False
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        # Encoding will then say what is wrong with this ffmpeg.
+        return _H264_ENCODERS[0]
+    # Lines read " V....D libx264  libx264 H.264 / AVC ...": flags, then the name.
+    names = {
+        fields[1] for fields in (line.split() for line in (listing or "").splitlines()) if len(fields) > 1 and fields[0].startswith("V")
+    }
+    for encoder in _H264_ENCODERS:
+        if encoder[0] in names:
+            return encoder
+    raise RuntimeError(
+        f"this ffmpeg ({ffmpeg_binary}) was built without an H.264 encoder, so it can't make MP4 video. "
+        f"{ffmpeg_install_advice()}"
+    )
 
 
 def _validate_page_paths(page_paths: list[str]) -> list[Path]:

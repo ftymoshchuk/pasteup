@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from pasteup import __version__
 from pasteup.services.cover_collage import COVER_COLLAGE_TEMPLATE_OPTIONS
 from pasteup.services.folder_opener import open_button_label
+from pasteup.services.video_exporter import FFMPEG_MISSING, ffmpeg_install_advice, find_ffmpeg
 from pasteup.static_files import static_url
 from mullion import DEFAULT_DPI
 
@@ -47,6 +48,8 @@ def index(request: Request):
             # "Open in Finder" and the like, or None where no folder can be
             # opened for this browser, which then shows no such buttons.
             "open_folder_label": open_button_label(request.client.host if request.client else None),
+            # Looked for on each load, so installing ffmpeg needs only a reload.
+            "video_unavailable": None if find_ffmpeg() else f"{FFMPEG_MISSING} {ffmpeg_install_advice()}, then reload this page.",
             "cover_collage_templates": [
                 {"value": value, "name": name, "label": label}
                 for value, name, label in COVER_COLLAGE_TEMPLATE_OPTIONS
