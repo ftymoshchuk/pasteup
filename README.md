@@ -128,7 +128,7 @@ settings through the GitHub CLI; it needs `gh` signed in as a repository admin.
    `[Unreleased]` entries in `CHANGELOG.md` under a heading for that version.
 2. Merge that through a pull request.
 3. Tag the merge commit and push the tag, e.g.
-   `git tag v0.4.0 origin/main && git push origin v0.4.0`.
+   `git tag v0.5.0 origin/main && git push origin v0.5.0`.
 
 The `Release` workflow then builds the package, refuses a tag that does not
 match the built version or a changelog that does not name it, runs the test
@@ -214,7 +214,7 @@ Health check endpoint.
 
 **Response**
 ```json
-{"status": "ok", "app": "pasteup", "version": "0.4.0"}
+{"status": "ok", "app": "pasteup", "version": "0.5.0"}
 ```
 
 ### `POST /api/jobs/scan-folder`
