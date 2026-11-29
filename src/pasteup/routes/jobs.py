@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
@@ -25,6 +25,8 @@ from pasteup.models.schemas import (
     CoverCollageResponse,
     GenerationRequest,
     GenerationResponse,
+    PickFolderRequest,
+    PickFolderResponse,
     RunStatus,
     ScanRequest,
     ScanResponse,
@@ -38,6 +40,7 @@ from pasteup.services.cover_collage import compose_cover_collage
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.exporter import export_pages
 from pasteup.services.folder_browser import browse_folder
+from pasteup.services.folder_picker import pick_folder
 from mullion import (
     DEFAULT_DPI,
     PageGeometry,
@@ -142,6 +145,15 @@ def scan_folder_job(payload: ScanRequest) -> ScanResponse:
 @router.post("/browse-folder", response_model=BrowseFolderResponse)
 def browse_folder_job(payload: BrowseFolderRequest) -> BrowseFolderResponse:
     return BrowseFolderResponse(**browse_folder(payload.folder_path))
+
+
+# A plain def, so the wait for the window is spent on a worker thread and the
+# rest of the app keeps answering meanwhile.
+@router.post("/pick-folder", response_model=PickFolderResponse)
+def pick_folder_job(payload: PickFolderRequest, request: Request) -> PickFolderResponse:
+    """Open this computer's own folder window, and answer once it closes."""
+    client_host = request.client.host if request.client else None
+    return PickFolderResponse(**pick_folder(payload.start_path, payload.title, client_host=client_host))
 
 
 @router.post("/scan-selected-batch-folders", response_model=SelectedBatchFolderValidationResponse)

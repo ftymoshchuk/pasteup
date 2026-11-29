@@ -102,6 +102,7 @@ const folderBrowserListEl = document.getElementById("folder-browser-list");
 const folderBrowserStatusEl = document.getElementById("folder-browser-status");
 const folderBrowserCancelButton = document.getElementById("folder-browser-cancel");
 const folderBrowserChooseButton = document.getElementById("folder-browser-choose");
+const folderWindowStatusEl = document.getElementById("folder-window-status");
 
 const generationState = {
   mode: document.querySelector('input[name="generation-mode"]:checked')?.value || "single",
@@ -1924,9 +1925,7 @@ function openFolderBrowser(target = "input") {
   }
 
   folderBrowserState.target = target;
-  folderBrowserTitleEl.textContent = target === "output"
-    ? "Choose where results are saved"
-    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+  folderBrowserTitleEl.textContent = describeFolderToChoose(target);
   folderBrowserState.path = "";
   folderBrowserState.parentPath = null;
   folderBrowserState.breadcrumbs = [];
@@ -1937,11 +1936,21 @@ function openFolderBrowser(target = "input") {
   folderBrowserStatusEl.textContent = "Opening…";
   folderBrowserChooseButton.disabled = true;
   folderBrowserEl.showModal();
-  // A typed path is where browsing starts, so it works as a shortcut too. One
-  // not made yet, as a ---Created--- folder may not be, opens the nearest
-  // folder above it that is.
+  showFolderInBrowser(folderToStartFrom(target));
+}
+
+function describeFolderToChoose(target) {
+  return target === "output"
+    ? "Choose where results are saved"
+    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+}
+
+// A typed path is where browsing starts, so it works as a shortcut too. One
+// not made yet, as a ---Created--- folder may not be, opens the nearest folder
+// above it that is.
+function folderToStartFrom(target) {
   const typedPath = target === "output" ? outputFolderEl.value.trim() : readMainInputFolderPath();
-  showFolderInBrowser(typedPath || folderBrowserState.lastPath);
+  return typedPath || folderBrowserState.lastPath;
 }
 
 async function showFolderInBrowser(folderPath, { focusPath = "" } = {}) {
@@ -2067,7 +2076,70 @@ async function useBrowsedFolder() {
   }
 
   folderBrowserEl.close();
-  if (folderBrowserState.target === "output") {
+  await useChosenFolder(folderBrowserState.target, chosenPath);
+}
+
+// "Browse…" opens the computer's own folder window: Finder's, File Explorer's,
+// or the desktop's on Linux. Pasteup shows it, since it runs on this computer,
+// and answers once a folder is chosen there. Where it can't show one (no
+// desktop, or a browser on another computer) Pasteup's own folder browser
+// opens instead, straight away from then on.
+const folderWindowState = {
+  unavailable: false,
+};
+
+async function browseForFolder(target) {
+  if (generationState.busy || folderBrowserEl?.open) {
+    return;
+  }
+  if (folderWindowState.unavailable) {
+    openFolderBrowser(target);
+    return;
+  }
+
+  let answer = null;
+  // The window opens in front of the browser, but where a system won't allow
+  // that it can open behind it.
+  showFolderWindowStatus("Choose a folder in the window that opened. If you can't see it, it may be behind this one.");
+  await runExclusive(async () => {
+    const { ok, data, errorMessage } = await postJson("/api/jobs/pick-folder", {
+      start_path: folderToStartFrom(target),
+      title: describeFolderToChoose(target),
+    });
+    answer = ok ? data : { status: "failed", message: errorMessage };
+  });
+  showFolderWindowStatus("");
+  if (!answer) {
+    return;
+  }
+
+  if (answer.status === "unavailable") {
+    folderWindowState.unavailable = true;
+    openFolderBrowser(target);
+    return;
+  }
+  if (answer.status === "chosen" && answer.path) {
+    folderBrowserState.lastPath = answer.path;
+    await useChosenFolder(target, answer.path);
+    return;
+  }
+  // Closed without a choice, everything stays as it was; anything else says why.
+  showFolderWindowStatus(answer.message || "", { isError: answer.status !== "cancelled" });
+}
+
+function showFolderWindowStatus(message, { isError = false } = {}) {
+  if (!folderWindowStatusEl) {
+    return;
+  }
+  folderWindowStatusEl.textContent = message;
+  folderWindowStatusEl.classList.toggle("status-error", Boolean(message) && isError);
+}
+
+// A folder chosen in either window goes in its field as if typed there: a
+// bundle folder is then scanned, and a "Saves to" folder remembered.
+async function useChosenFolder(target, chosenPath) {
+  showFolderWindowStatus("");
+  if (target === "output") {
     outputFolderEl.value = chosenPath;
     outputFolderEl.scrollLeft = outputFolderEl.scrollWidth;
     await applyChosenOutputFolder();
@@ -2093,8 +2165,8 @@ async function useBrowsedFolder() {
   }
 }
 
-browseFolderButton?.addEventListener("click", () => openFolderBrowser("input"));
-browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));
+browseFolderButton?.addEventListener("click", () => browseForFolder("input"));
+browseOutputButton?.addEventListener("click", () => browseForFolder("output"));
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 

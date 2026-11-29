@@ -106,8 +106,9 @@ def test_app_js_remembers_saves_to_for_the_folder_scanned() -> None:
     assert "if (outputPath && outputPath !== buildDerivedOutputPath(sourceFolderPath)) {" in script
     assert "localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));" in script
     assert 'outputFolderEl?.addEventListener("change", applyChosenOutputFolder);' in script
-    assert 'browseOutputButton?.addEventListener("click", () => openFolderBrowser("output"));' in script
-    assert 'if (folderBrowserState.target === "output") {' in script
+    assert 'browseOutputButton?.addEventListener("click", () => browseForFolder("output"));' in script
+    assert 'await useChosenFolder(folderBrowserState.target, chosenPath);' in script
+    assert 'if (target === "output") {' in script
     # A "Saves to" folder that isn't made yet is no problem to warn about.
     assert 'const notMadeYet = folderBrowserState.target === "output" && listing.missing;' in script
 
@@ -130,6 +131,35 @@ def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
     assert "inputFolderEl.value = chosenPath;" in script
     # Disabled with the scan buttons while a job runs.
     assert "[scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {" in script
+
+
+def test_app_js_opens_the_computers_own_folder_window_first() -> None:
+    """Browse opens Finder's or File Explorer's window, not only Pasteup's own browser."""
+    script = APP_JS.read_text()
+    browse = script[script.index("async function browseForFolder(target) {") :]
+    browse = browse[: browse.index("\n}\n")]
+
+    assert 'browseFolderButton?.addEventListener("click", () => browseForFolder("input"));' in script
+    assert 'postJson("/api/jobs/pick-folder", {' in browse
+    assert "start_path: folderToStartFrom(target)," in browse
+    assert "title: describeFolderToChoose(target)," in browse
+    # Buttons are locked while the window is open, and it may be behind the browser.
+    assert "await runExclusive(async () => {" in browse
+    assert "it may be behind this one." in browse
+    # A folder chosen there is used as one chosen in Pasteup's own browser.
+    assert "await useChosenFolder(target, answer.path);" in browse
+    # Where no window can be shown, Pasteup's own browser opens, and from then
+    # on straight away.
+    assert 'if (answer.status === "unavailable") {\n    folderWindowState.unavailable = true;\n    openFolderBrowser(target);' in browse
+    assert "if (folderWindowState.unavailable) {\n    openFolderBrowser(target);" in browse
+    # Closing it changes nothing; anything else says why.
+    assert 'isError: answer.status !== "cancelled"' in browse
+
+
+def test_index_has_a_status_line_for_the_folder_window() -> None:
+    html = INDEX_TEMPLATE.read_text()
+
+    assert '<p id="folder-window-status" class="status-line" role="status" aria-live="polite"></p>' in html
 
 
 def test_index_offers_upscaling_as_an_output_of_its_own() -> None:

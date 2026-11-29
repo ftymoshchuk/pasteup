@@ -2,7 +2,9 @@
 
 A page cannot learn the path of a folder picked with the browser's own file
 chooser, and Pasteup needs paths: it reads the images where they are and writes
-its results next to them. So the page browses the disk through these listings.
+its results next to them. Where Pasteup can't open the computer's own folder
+window for it (services/folder_picker.py), the page browses the disk through
+these listings instead.
 """
 
 from __future__ import annotations

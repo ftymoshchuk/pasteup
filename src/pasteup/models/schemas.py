@@ -156,6 +156,30 @@ class BrowseFolderResponse(BaseModel):
     )
 
 
+class PickFolderRequest(BaseModel):
+    start_path: str = Field(
+        default="",
+        max_length=4096,
+        description=(
+            "Where the window opens: this folder, or the nearest one above it that exists. "
+            "Blank opens the home folder."
+        ),
+    )
+    title: str = Field(default="Choose a folder", max_length=200, description="The window's title or prompt.")
+
+
+class PickFolderResponse(BaseModel):
+    status: Literal["chosen", "cancelled", "unavailable", "busy"] = Field(
+        description=(
+            "chosen: a folder was chosen, in `path`. cancelled: the window was closed without one. "
+            "busy: a window is open already. unavailable: no window can be shown for this browser, "
+            "so the folder browser (browse-folder) is the way to pick one."
+        ),
+    )
+    path: str = Field(default="", description="The folder chosen; empty unless status is chosen.")
+    message: str = Field(default="", description="Why no folder was chosen, when there is more to say.")
+
+
 class SelectedBatchFolderValidationRequest(BaseModel):
     parent_folder_path: str
     selected_subfolders: list[str] = Field(

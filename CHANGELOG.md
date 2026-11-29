@@ -7,6 +7,14 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Browse…** opens your computer's own folder window to choose the bundle
+  folder or **Saves to**: Finder's on macOS, File Explorer's on Windows, and
+  your desktop's on Linux, through `zenity` or `kdialog`. Where it can't show
+  one, as on a computer without a desktop or for a browser on another
+  computer, Pasteup's own folder browser opens as before.
+  (`POST /api/jobs/pick-folder`)
+
 ### Fixed
 - The **Upscaled images** tile said results go in an `Upscaled` folder, which
   0.3.0 dropped, and that every image is saved as both PNG and JPG. It now

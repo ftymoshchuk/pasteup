@@ -21,11 +21,16 @@ publishing: cut out by hand and pasted onto a layout board.
   are turned upright, and near-white backgrounds can be removed.
 - **Batch mode:** process every bundle folder under a parent folder in one go.
 - **Your folders:** a bundle can keep its images loose or in format folders
-  such as `PNG Files` and `JPG Files`, and results can be saved anywhere.
+  such as `PNG Files` and `JPG Files`, and results can be saved anywhere. Pick
+  them in your computer's own folder window, or type or paste their paths.
 
 ## Install
 You need Python 3.11 or newer. Preview videos also need
 [ffmpeg](https://ffmpeg.org/download.html); everything else works without it.
+
+On Linux, **Browse…** uses your desktop's folder window through `zenity` or
+`kdialog`, which most desktops have; without either, it opens Pasteup's own
+folder browser instead.
 
 Install Pasteup as a command of its own with [pipx](https://pipx.pypa.io) or
 [uv](https://docs.astral.sh/uv/), with no virtualenv to manage:
@@ -229,10 +234,44 @@ Validates a folder and scans for supported image files.
   left out. Empty when the folder has images.
 - `message` (str): summary or error detail.
 
+### `POST /api/jobs/pick-folder`
+Opens the computer's own folder window, and answers once it closes, with the
+folder chosen in it. **Browse…** uses it. A page can't read the path of a
+folder picked with the browser's own file chooser, but Pasteup runs on the same
+computer as the browser, so it shows the window itself: Finder's on macOS
+(through `osascript`), File Explorer's on Windows (through Tk, part of most
+Python installs), and on Linux the desktop's own through `zenity`, or
+`kdialog` on KDE.
+
+**Request body**
+```json
+{
+  "start_path": "~/Pictures/clip-art",
+  "title": "Choose the bundle folder"
+}
+```
+- `start_path` (str, optional): where the window opens: that folder, or the
+  nearest one above it that exists, as a **Saves to** folder may not be made
+  yet. Blank opens the home folder.
+- `title` (str, optional, at most 200 characters): the window's title.
+
+**Response fields**
+- `status` (str): `chosen`, with the folder in `path`; `cancelled` when the
+  window was closed without a choice; `busy` when a window is open already
+  (one at a time); or `unavailable` when none can be shown, as on a computer
+  without a desktop, or for a browser on another computer, where the window
+  would open on the wrong screen. The page then opens its own folder browser
+  (`browse-folder`).
+- `path` (str): the folder chosen; empty unless `status` is `chosen`.
+- `message` (str): why no folder was chosen, when there is more to say.
+
+A window left open for 4 minutes is closed, as `cancelled`, before the browser
+stops waiting for the answer.
+
 ### `POST /api/jobs/browse-folder`
-Lists the folders inside a folder, for the folder browser behind **Browse…**. A
-page can't read the path of a folder picked with the browser's own file
-chooser, so the UI browses through this instead.
+Lists the folders inside a folder, for Pasteup's own folder browser, which
+**Browse…** opens where the computer's own folder window can't be shown
+(`pick-folder` answers `unavailable`).
 
 **Request body**
 ```json
@@ -579,8 +618,9 @@ during a batch goes back to showing its progress.
 1. Run `pasteup`; it opens in your browser.
 2. **Pick your clip art.** Choose **One bundle** (a folder of images) or **Many
    bundles** (a folder with one folder inside per bundle), then click
-   **Browse…**: open folders until you're in the right one, and **Use this
-   folder** scans it. Or type or paste its path and click **Scan folder**.
+   **Browse…** and choose it in the folder window that opens (Finder's on
+   macOS, File Explorer's on Windows); Pasteup scans it straight away. Or type
+   or paste its path and click **Scan folder**.
    Results go in a `---Created---` folder next to it, unless you choose
    another under **Saves to**, by typing or with its own **Browse…**. Pasteup
    remembers that choice for the folder you scanned.
