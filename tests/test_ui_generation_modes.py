@@ -156,6 +156,25 @@ def test_app_js_opens_the_computers_own_folder_window_first() -> None:
     assert 'isError: answer.status !== "cancelled"' in browse
 
 
+def test_a_click_into_a_folder_field_opens_the_folder_window() -> None:
+    """Clicking the path field used to only place the caret: the window opened from Browse… alone."""
+    script = APP_JS.read_text()
+    html = INDEX_TEMPLATE.read_text()
+    styles = (PACKAGE / "static" / "css" / "styles.css").read_text()
+    handler = script[script.index("function browseOnClickInto(fieldEl, target) {") :]
+    handler = handler[: handler.index("\n}\n")]
+
+    assert 'browseOnClickInto(inputFolderEl, "input");' in script
+    assert 'browseOnClickInto(outputFolderEl, "output");' in script
+    # Only the click that moves focus into the field: once it has focus, a
+    # click places the caret, so a path can still be typed or pasted.
+    assert "openOnClick = event.button === 0 && document.activeElement !== fieldEl;" in handler
+    assert "if (!openOnClick) {\n      return;\n    }" in handler
+    assert "browseForFolder(target);" in handler
+    assert 'placeholder="Click to choose a folder, or type its path"' in html
+    assert ".folder-field input:not(:focus) {\n  cursor: pointer;\n}" in styles
+
+
 def test_index_has_a_status_line_for_the_folder_window() -> None:
     html = INDEX_TEMPLATE.read_text()
 

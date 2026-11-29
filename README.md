@@ -24,8 +24,9 @@ publishing: cut out by hand and pasted onto a layout board.
 - **Batch mode:** process every bundle folder under a parent folder in one go.
 - **Your folders:** a bundle can keep its images loose or in format folders
   such as `PNG Files` and `JPG Files`, and results can be saved anywhere. Pick
-  them in your computer's own folder window, or type or paste their paths, and
-  open the results in Finder or File Explorer from the page.
+  them in your computer's own folder window, which opens when you click the
+  folder's field or **Browse…**, or type or paste their paths, and open the
+  results in Finder or File Explorer from the page.
 
 ## Install
 You need Python 3.11 or newer. Preview videos also need

@@ -7,6 +7,13 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A click in the **Bundle folder** or **Saves to** field opens your computer's
+  folder window, as **Browse…** does, where it used to only put the cursor
+  there. Once the field has the cursor, a click places it as before, so a path
+  can still be typed or pasted: close the window without choosing, or reach the
+  field with Tab.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
