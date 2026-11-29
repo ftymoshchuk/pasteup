@@ -25,6 +25,8 @@ from pasteup.models.schemas import (
     CoverCollageResponse,
     GenerationRequest,
     GenerationResponse,
+    OpenFolderRequest,
+    OpenFolderResponse,
     PickFolderRequest,
     PickFolderResponse,
     RunStatus,
@@ -40,6 +42,7 @@ from pasteup.services.cover_collage import compose_cover_collage
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.exporter import export_pages
 from pasteup.services.folder_browser import browse_folder
+from pasteup.services.folder_opener import open_folder
 from pasteup.services.folder_picker import pick_folder
 from mullion import (
     DEFAULT_DPI,
@@ -58,7 +61,7 @@ from pasteup.services.folder_scanner import (
 from pasteup.services.grid_composer import compose_image_grids
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
-from pasteup.services.upscaler import upscale_format_folders, upscale_images
+from pasteup.services.upscaler import BOTH_FORMATS, upscale_format_folders, upscale_images
 from pasteup.services.video_exporter import build_preview_video
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -154,6 +157,13 @@ def pick_folder_job(payload: PickFolderRequest, request: Request) -> PickFolderR
     """Open this computer's own folder window, and answer once it closes."""
     client_host = request.client.host if request.client else None
     return PickFolderResponse(**pick_folder(payload.start_path, payload.title, client_host=client_host))
+
+
+@router.post("/open-folder", response_model=OpenFolderResponse)
+def open_folder_job(payload: OpenFolderRequest, request: Request) -> OpenFolderResponse:
+    """Show a folder in Finder, File Explorer or the desktop's file manager."""
+    client_host = request.client.host if request.client else None
+    return OpenFolderResponse(**open_folder(payload.folder_path, client_host=client_host))
 
 
 @router.post("/scan-selected-batch-folders", response_model=SelectedBatchFolderValidationResponse)
@@ -272,6 +282,7 @@ def upscale_images_job(payload: UpscaleRequest) -> UpscaleResponse:
             folder_path=payload.folder_path,
             output_path=payload.output_path,
             scale=payload.scale,
+            save_as=payload.save_as,
             dpi=payload.dpi,
         )
     except ValueError as exc:
@@ -322,6 +333,7 @@ def start_upscaling_one_bundle(payload: UpscaleRequest) -> RunStatus:
                 folder_path=payload.folder_path,
                 output_path=payload.output_path,
                 scale=payload.scale,
+                save_as=payload.save_as,
                 dpi=payload.dpi,
                 sources=sources,
                 progress=progress,
@@ -556,6 +568,7 @@ def _upscale_bundles(
                 bundle_folder=bundle_folder,
                 created_root=plan.created_root,
                 scale=payload.scale,
+                save_as=payload.save_as,
                 dpi=payload.dpi,
                 progress=progress,
             )
@@ -565,6 +578,7 @@ def _upscale_bundles(
     return BatchUpscaleResponse(
         success=True,
         scale=payload.scale,
+        save_as=payload.save_as,
         processed_folders=len(plan.bundles),
         generated_folders=generated_folders,
         total_detected_folders=len(plan.detected_bundles),
@@ -574,7 +588,7 @@ def _upscale_bundles(
         message=(
             f"Detected {len(plan.detected_bundles)} eligible folder(s) under the parent. "
             f"Processed {len(plan.bundles)} selected folder(s). "
-            f"Upscaled images for {generated_folders} folder(s)."
+            f"{'Saved' if payload.scale == 1 else 'Upscaled'} images for {generated_folders} folder(s)."
         ),
     )
 
@@ -619,11 +633,13 @@ def _upscale_single_folder(
     output_path: str,
     scale: int,
     dpi: int,
+    save_as: str = "both",
     sources: _UpscaleSources | None = None,
     progress: Progress = NO_PROGRESS,
 ) -> UpscaleResponse:
     """Upscale one bundle's images, or ``sources`` when already listed, into
-    ``output_path``/PNG and /JPG.
+    ``output_path``/PNG and /JPG, or only the one ``save_as`` names. At scale 1
+    they keep their size, and only their format changes.
 
     Raises ValueError, with a message for the user, when there is nothing to
     upscale or the files can't be saved.
@@ -632,22 +648,32 @@ def _upscale_single_folder(
         sources = _upscale_sources(folder_path)
 
     output_dir = Path(output_path).expanduser()
+    step = "Upscaling images" if scale > 1 else "Saving images"
     options = {
         "scale": scale,
         "dpi": dpi,
-        "report": lambda done, total: progress.step("Upscaling images", done, total),
+        "report": lambda done, total: progress.step(step, done, total),
     }
     try:
-        if sources.by_format:
+        if sources.by_format and save_as == "both":
             summary = upscale_format_folders(sources.by_format, output_dir, **options)
+        elif sources.by_format:
+            # One format from a bundle with format folders: from its folder of
+            # that format, or else from the others.
+            paths = sources.by_format.get(save_as) or [
+                path for folder_paths in sources.by_format.values() for path in folder_paths
+            ]
+            summary = upscale_images(paths, output_dir, formats=(save_as,), **options)
         else:
-            summary = upscale_images(sources.loose, output_dir, **options)
+            formats = BOTH_FORMATS if save_as == "both" else (save_as,)
+            summary = upscale_images(sources.loose, output_dir, formats=formats, **options)
     except OSError as exc:
-        raise ValueError(f"Couldn't save the upscaled images: {exc}") from exc
+        raise ValueError(f"Couldn't save the images: {exc}") from exc
 
     return UpscaleResponse(
         success=bool(summary.upscaled),
         scale=scale,
+        save_as=save_as,
         total_images=len(summary.upscaled),
         own_format=summary.own_format,
         output_path=str(summary.output_dir),
@@ -668,6 +694,7 @@ def _upscale_batch_result(
     created_root: Path,
     scale: int,
     dpi: int,
+    save_as: str = "both",
     progress: Progress = NO_PROGRESS,
 ) -> BatchUpscaleResult:
     bundle_output = _build_batch_bundle_output_path(created_root=created_root, bundle_folder=bundle_folder)
@@ -676,6 +703,7 @@ def _upscale_batch_result(
             folder_path=str(bundle_folder),
             output_path=str(bundle_output),
             scale=scale,
+            save_as=save_as,
             dpi=dpi,
             progress=progress,
         )

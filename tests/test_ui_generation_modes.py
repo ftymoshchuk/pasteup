@@ -162,19 +162,45 @@ def test_index_has_a_status_line_for_the_folder_window() -> None:
     assert '<p id="folder-window-status" class="status-line" role="status" aria-live="polite"></p>' in html
 
 
-def test_index_offers_upscaling_as_an_output_of_its_own() -> None:
+def test_index_offers_resizing_and_format_changes_in_step_one() -> None:
+    """Making images bigger, or a JPG of each PNG, used to wait in step 3, behind
+    the page set-up; it is offered once the folder checks out."""
     html = INDEX_TEMPLATE.read_text()
     normalized = _squash_whitespace(html)
-    select = html[html.index('<select id="upscale-scale"') : html.index("</select>", html.index('<select id="upscale-scale"'))]
+    step_one = html[html.index('id="step-1-title"') : html.index('id="scan-result-heading"')]
+    step_three = html[html.index('id="step-3-title"') : html.index('id="generation-result-heading"')]
 
-    assert [f'<option value="{scale}"' in select for scale in (2, 3, 4)] == [True, True, True]
+    assert 'id="quick-jobs-section"' in step_one
+    assert 'id="upscale-button"' in step_one and 'id="upscale-button"' not in step_three
+    # Hidden until a folder checks out.
+    assert '<section id="quick-jobs-section" class="subpanel quick-jobs hidden" hidden' in html
+
+    scale = html[html.index('<select id="upscale-scale"') : html.index("</select>", html.index('<select id="upscale-scale"'))]
+    assert '<option value="1">Same size</option>' in scale
+    assert [f'<option value="{factor}"' in scale for factor in (2, 3, 4)] == [True, True, True]
+    assert '<option value="2" selected>2x bigger</option>' in scale
+    save_as = html[html.index('<select id="upscale-save-as"') : html.index("</select>", html.index('<select id="upscale-save-as"'))]
+    assert '<option value="both" selected>PNG and JPG</option>' in save_as
+    assert '<option value="png">PNG</option>' in save_as
+    assert '<option value="jpg">JPG</option>' in save_as
+
     assert 'button id="upscale-button" class="secondary-button" type="button" disabled>Upscale images</button>' in normalized
-    # Upscaled images used to go in an Upscaled folder, and every image was
-    # saved in both formats; since 0.3.0 neither is so (#23).
-    tile = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
-    assert "Upscaled folder" not in tile
-    assert "Every image made bigger, in a PNG and a JPG folder." in tile
-    assert "A bundle with its own PNG and JPG folders keeps each image in its format." in tile
+    # Upscaled images used to go in an Upscaled folder (before 0.3.0).
+    panel = normalized[normalized.index('id="upscale-title"') : normalized.index('id="upscale-button"')]
+    assert "Upscaled folder" not in panel
+    assert "A bundle with its own PNG and JPG folders keeps each image in its format." in panel
+    assert "At the same size, an image already in its new format is copied as it is." in panel
+
+
+def test_app_js_shows_the_resize_panel_once_the_folder_checks_out() -> None:
+    script = APP_JS.read_text()
+
+    assert "quickJobsSectionEl.hidden = !upscaleReady;" in script
+    assert "save_as: readUpscaleSaveAs()," in script
+    # The button says what it does: upscale, or only save in another format.
+    assert "return bundles ? `Save ${bundles} as ${formats}` : `Save as ${formats}`;" in script
+    assert 'upscaleScaleEl?.addEventListener("change", updateOutputActionState);' in script
+    assert 'upscaleSaveAsEl?.addEventListener("change", updateOutputActionState);' in script
 
 
 def test_app_js_upscales_one_bundle_or_many() -> None:

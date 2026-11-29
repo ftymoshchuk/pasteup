@@ -673,6 +673,14 @@ select:disabled {
   margin-bottom: 0.3rem;
 }
 
+.quick-jobs .field-grid {
+  margin-top: 1rem;
+}
+
+.quick-jobs .actions {
+  margin-top: 1rem;
+}
+
 .subfolder-checklist {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
@@ -993,6 +1001,21 @@ select:disabled {
 .folder-browser__place:active {
   transform: translate(1px, 1px);
   box-shadow: none;
+}
+
+.result-path__note {
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+/* Kept in the page while empty, so what it says later is read out. */
+.result-path__note:empty {
+  margin: 0;
+}
+
+.result-path__note.status-error {
+  color: var(--warning-ink);
 }
 
 .result-empty,
