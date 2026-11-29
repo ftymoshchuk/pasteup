@@ -7,6 +7,8 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
 ### Added
 - **Browse…** opens your computer's own folder window to choose the bundle
   folder or **Saves to**: Finder's on macOS, File Explorer's on Windows, and
@@ -26,12 +28,6 @@ All notable changes to Pasteup are recorded here. The format follows
 - Upscaling has moved from step 3 to step 1, as **Resize or change format**,
   offered as soon as the folder checks out: making bigger images, or another
   format, no longer means going past the page set-up and sheets.
-
-### Fixed
-- The **Upscaled images** tile said results go in an `Upscaled` folder, which
-  0.3.0 dropped, and that every image is saved as both PNG and JPG. It now
-  says a bundle with its own PNG and JPG folders keeps each image in its
-  format, and only loose images are saved as both.
 
 ## [0.3.0] - 2026-11-28
 
@@ -113,7 +109,8 @@ The first release on PyPI.
   already running and moves to a free port when another program has 8000.
   `pasteup --shortcut` makes a double-click launcher.
 
-[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ftymoshchuk/pasteup/releases/tag/v0.1.0
