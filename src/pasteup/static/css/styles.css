@@ -705,6 +705,11 @@ select:disabled {
   width: auto;
 }
 
+/* A click into a folder field opens the folder window (browseOnClickInto in app.js). */
+.folder-field input:not(:focus) {
+  cursor: pointer;
+}
+
 .folder-field .secondary-button {
   flex: none;
   padding-inline: 1rem 1.2rem;

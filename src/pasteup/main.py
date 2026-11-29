@@ -1,15 +1,12 @@
 import os
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from pasteup import __version__
 from pasteup.routes.jobs import router as jobs_router
 from pasteup.routes.ui import router as ui_router
-
-APP_DIR = Path(__file__).resolve().parent
+from pasteup.static_files import STATIC_DIR, RevalidatedStaticFiles
 
 # The app reads and writes local paths and has no authentication, so it answers
 # only requests addressed to this machine. Checking Host stops a web page whose
@@ -28,7 +25,7 @@ def allowed_hosts() -> list[str]:
 app = FastAPI(title="Pasteup", version=__version__)
 
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
-app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
+app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
 app.include_router(ui_router)
 app.include_router(jobs_router, prefix="/api")

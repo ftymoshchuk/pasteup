@@ -2248,6 +2248,28 @@ async function useChosenFolder(target, chosenPath) {
 
 browseFolderButton?.addEventListener("click", () => browseForFolder("input"));
 browseOutputButton?.addEventListener("click", () => browseForFolder("output"));
+
+// A click in a folder's field opens the folder window too, as Browse… beside it
+// does: a path is seldom something to type. Only a click that moves focus into
+// the field opens it. Once the field has focus (tabbed into, or the window
+// closed without a choice), a click places the caret, so a path can still be
+// typed, pasted or edited.
+function browseOnClickInto(fieldEl, target) {
+  let openOnClick = false;
+  fieldEl?.addEventListener("pointerdown", (event) => {
+    openOnClick = event.button === 0 && document.activeElement !== fieldEl;
+  });
+  fieldEl?.addEventListener("click", () => {
+    if (!openOnClick) {
+      return;
+    }
+    openOnClick = false;
+    browseForFolder(target);
+  });
+}
+
+browseOnClickInto(inputFolderEl, "input");
+browseOnClickInto(outputFolderEl, "output");
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 

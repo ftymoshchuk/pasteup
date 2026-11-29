@@ -7,6 +7,25 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- A click in the **Bundle folder** or **Saves to** field opens your computer's
+  folder window, as **Browse…** does, where it used to only put the cursor
+  there. Once the field has the cursor, a click places it as before, so a path
+  can still be typed or pasted: close the window without choosing, or reach the
+  field with Tab.
+
+### Fixed
+- After an upgrade, the page could go on running the previous version's
+  script until the browser's copy of it expired, with nothing to say so: a
+  click in **Bundle folder** only put the cursor there, as before. The page
+  now asks for its script and style sheet by an address that changes with
+  their contents, and Pasteup tells the browser to check its files before
+  reusing them; one that hasn't changed is not sent again.
+
+### Added
+- The footer names the version of Pasteup that served the page, so a tab
+  still showing an older Pasteup, one left running after an upgrade, says so.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

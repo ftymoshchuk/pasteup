@@ -4,8 +4,10 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
+from pasteup import __version__
 from pasteup.services.cover_collage import COVER_COLLAGE_TEMPLATE_OPTIONS
 from pasteup.services.folder_opener import open_button_label
+from pasteup.static_files import static_url
 from mullion import DEFAULT_DPI
 
 # Prefills the input-folder field so a regular workflow does not need retyping on
@@ -15,6 +17,12 @@ INPUT_FOLDER_ENV_VAR = "PASTEUP_INPUT_FOLDER"
 
 router = APIRouter()
 templates = Jinja2Templates(directory=Path(__file__).resolve().parents[1] / "templates")
+# The page's script and style sheet by an address that changes with them, so an
+# upgrade is never run with the last version's copy (see static_files.py).
+templates.env.globals["static_url"] = static_url
+# In the footer, so a page says which Pasteup served it: an old one still running
+# keeps serving the old page after an upgrade.
+templates.env.globals["pasteup_version"] = __version__
 
 
 @router.get("/")
