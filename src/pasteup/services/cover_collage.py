@@ -12,6 +12,7 @@ from typing import Sequence
 
 from PIL import Image, UnidentifiedImageError
 
+from pasteup.services.cover_title import CoverTitle, draw_title_panel
 from mullion import (
     DEFAULT_TOLERANCE,
     BackgroundCleanMode,
@@ -327,7 +328,11 @@ def compose_cover_collage(
     background_clean_mode: BackgroundCleanMode | str = BackgroundCleanMode.OFF,
     background_tolerance: int = DEFAULT_TOLERANCE,
     background_feather: int = 1,
+    title: CoverTitle | None = None,
 ) -> tuple[list[Image.Image], CoverCollageSummary]:
+    """The cover, from images chosen with ``rng``, and the title panel over its
+    centre when there is one (services/cover_title.py). The same ``rng`` seed
+    gives the same cover at any size, so a small preview matches the file."""
     canvas_width = int(round(page_width))
     canvas_height = int(round(page_height))
     if canvas_width <= 0 or canvas_height <= 0:
@@ -375,5 +380,7 @@ def compose_cover_collage(
         background_cleaned=cleaned_count,
     )
 
+    if placed_count > 0 and title is not None:
+        collage = draw_title_panel(collage, title)
     pages = [collage] if placed_count > 0 else []
     return pages, summary

@@ -3,6 +3,8 @@ from typing import Any, Literal
 
 from mullion import DEFAULT_TOLERANCE, BackgroundCleanMode
 from pasteup.services.cover_collage import CoverCollageFittingMode, CoverCollageTemplate
+from pasteup.services.fonts import DEFAULT_TEXT_FONT, DEFAULT_TITLE_FONT
+from pasteup.services.image_facts import ImageFacts, SizeSummary, merge_summaries
 from pasteup.services.upscaler import SCALE_FACTORS
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, MAX_IMAGES_PER_PAGE
 from mullion import DEFAULT_DPI
@@ -117,6 +119,54 @@ class ScanSubfolder(BaseModel):
     full_path: str
 
 
+class ImageSize(BaseModel):
+    width: int = Field(description="Pixels across, as the image is shown.")
+    height: int = Field(description="Pixels down, as the image is shown.")
+    dpi: int | None = Field(description="The DPI the file carries, or null when it carries none.")
+
+    @classmethod
+    def from_facts(cls, facts: ImageFacts) -> "ImageSize":
+        return cls(width=facts.width, height=facts.height, dpi=facts.dpi)
+
+
+class DpiCount(BaseModel):
+    dpi: int | None = Field(description="A DPI, or null for files that carry none.")
+    files: int
+
+
+class ImageSizes(BaseModel):
+    """Sizes and DPIs read from image files: the smallest and largest by pixels."""
+
+    files: int = Field(description="Files measured.")
+    smallest: ImageSize
+    largest: ImageSize
+    dpi: list[DpiCount] = Field(description="How many files carry each DPI, the most common first.")
+
+    @classmethod
+    def from_summary(cls, summary: SizeSummary | None) -> "ImageSizes | None":
+        if summary is None:
+            return None
+        return cls(
+            files=summary.files,
+            smallest=ImageSize.from_facts(summary.smallest),
+            largest=ImageSize.from_facts(summary.largest),
+            dpi=[DpiCount(dpi=dpi, files=files) for dpi, files in summary.dpi_counts],
+        )
+
+    @classmethod
+    def merged(cls, sizes: "list[ImageSizes | None]") -> "ImageSizes | None":
+        """One of several, as of a batch's bundles together."""
+        return cls.from_summary(merge_summaries(size.to_summary() for size in sizes if size is not None))
+
+    def to_summary(self) -> SizeSummary:
+        return SizeSummary(
+            files=self.files,
+            smallest=ImageFacts(self.smallest.width, self.smallest.height, self.smallest.dpi),
+            largest=ImageFacts(self.largest.width, self.largest.height, self.largest.dpi),
+            dpi_counts=tuple((count.dpi, count.files) for count in self.dpi),
+        )
+
+
 class ScanResponse(BaseModel):
     valid: bool
     image_count: int
@@ -131,6 +181,14 @@ class ScanResponse(BaseModel):
             "bundle keeps them there rather than loose. Empty for loose images."
         ),
     )
+    image_sizes: ImageSizes | None = Field(
+        default=None,
+        description="The sizes and DPIs of the images found, read from their files. Null when none was found.",
+    )
+    suggested_title: str | None = Field(
+        default=None, description="The cover's title from the folder's name, without its number."
+    )
+    suggested_count: str | None = Field(default=None, description="The cover's count line, as '40 Clipart'.")
 
 
 class BrowseFolderRequest(BaseModel):
@@ -316,6 +374,44 @@ class GenerationResponse(BaseModel):
     message: str
 
 
+class CoverTitleOptions(BaseModel):
+    """The title panel over the cover's centre. Empty lines are left out."""
+
+    title: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The title. Null takes it from the bundle's folder name, without its number.",
+    )
+    count: str | None = Field(
+        default=None, max_length=100, description="The count line. Null gives the bundle's images, as '40 Clipart'."
+    )
+    subtitle: str = Field(default="Clipart Bundle", max_length=100)
+    licence: str = Field(default="Commercial License", max_length=100)
+    title_font: str = Field(default=DEFAULT_TITLE_FONT, description="A font id from GET /api/jobs/fonts.")
+    text_font: str = Field(default=DEFAULT_TEXT_FONT, description="A font id from GET /api/jobs/fonts.")
+
+
+# A cover's images are chosen at random; the same seed chooses the same ones.
+SEED_FIELD = Field(
+    default=None,
+    ge=0,
+    lt=2**32,
+    description="Chooses the cover's images. The same seed gives the same cover; null picks a new one.",
+)
+
+
+class FontOption(BaseModel):
+    id: str
+    name: str = Field(description="The family, and its style unless Regular.")
+    source: Literal["bundled", "installed"]
+
+
+class FontListResponse(BaseModel):
+    fonts: list[FontOption]
+    default_title_font: str
+    default_text_font: str
+
+
 class CoverCollageGenerationRequest(OutputQualityOptions):
     folder_path: str
     output_path: str
@@ -325,6 +421,8 @@ class CoverCollageGenerationRequest(OutputQualityOptions):
     collage_template: CoverCollageTemplate = CoverCollageTemplate.RANDOMIZED_GRID
     image_fit: CoverCollageFittingMode = CoverCollageFittingMode.COVER
     selected_cover_images: list[str] | None = None
+    cover_title: CoverTitleOptions | None = Field(default=None, description="Null makes a cover with no title.")
+    seed: int | None = SEED_FIELD
 
     @field_validator("format", mode="before")
     @classmethod
@@ -346,6 +444,16 @@ class CoverCollageResponse(BaseModel):
     output_files: list[str]
     output_path: str
     page_geometry: str | None = None
+    seed: int | None = Field(default=None, description="The seed the cover was made with, to make it again.")
+    message: str
+
+
+class CoverPreviewResponse(BaseModel):
+    image: str = Field(description="The cover, small, as a data: URL of a JPEG.")
+    width: int
+    height: int
+    seed: int = Field(description="Send it with the cover request to save exactly this cover.")
+    total_images: int
     message: str
 
 
@@ -362,6 +470,10 @@ class BatchCoverCollageGenerationRequest(OutputQualityOptions):
     format: Literal["PNG", "JPG"]
     collage_template: CoverCollageTemplate = CoverCollageTemplate.RANDOMIZED_GRID
     image_fit: CoverCollageFittingMode = CoverCollageFittingMode.COVER
+    cover_title: CoverTitleOptions | None = Field(
+        default=None, description="As for one bundle; a null title or count is each bundle's own."
+    )
+    seed: int | None = SEED_FIELD
 
     @field_validator("selected_subfolders", mode="before")
     @classmethod
@@ -426,7 +538,15 @@ class UpscaleOptions(BaseModel):
             "when it has one."
         ),
     )
-    dpi: int = Field(default=DEFAULT_DPI, gt=0, le=1200, description="Resolution stamped into the files.")
+    dpi: int | None = Field(
+        default=DEFAULT_DPI,
+        gt=0,
+        le=1200,
+        description=(
+            "The DPI written into every file. Null keeps each file's own. At scale 1 a file already "
+            "in its format keeps its pixels exactly: only the DPI written in it changes."
+        ),
+    )
 
     @field_validator("scale")
     @classmethod
@@ -465,6 +585,13 @@ class UpscaleResponse(BaseModel):
         default_factory=list,
         description="Files left out because an image of the same name in another format gave both formats.",
     )
+    dpi: int | None = Field(
+        default=DEFAULT_DPI,
+        description="The DPI asked for and written into each file, or null when each file kept its own.",
+    )
+    image_sizes: ImageSizes | None = Field(
+        default=None, description="The sizes and DPIs of the files saved, read back from them."
+    )
     message: str
 
 
@@ -491,6 +618,7 @@ class BatchUpscaleResult(BaseModel):
     images_skipped: int = 0
     too_large_files: list[str] = Field(default_factory=list)
     same_name_files: list[str] = Field(default_factory=list)
+    image_sizes: ImageSizes | None = None
     message: str
 
 
@@ -504,6 +632,10 @@ class BatchUpscaleResponse(BaseModel):
     selected_folders: int
     bundle_results: list[BatchUpscaleResult]
     created_output_root_path: str
+    dpi: int | None = Field(default=DEFAULT_DPI, description="The DPI asked for, as for one bundle.")
+    image_sizes: ImageSizes | None = Field(
+        default=None, description="The sizes and DPIs of the files saved for every bundle together."
+    )
     message: str
 
 

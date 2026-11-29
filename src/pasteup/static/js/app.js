@@ -55,6 +55,21 @@ const videoDurationSecondsEl = document.getElementById("video-duration-seconds")
 const videoTransitionEl = document.getElementById("video-transition");
 const createPreviewVideoHelpEl = document.getElementById("create-preview-video-help");
 const coverCollageTemplateEl = document.getElementById("cover-collage-template");
+const coverTitleOnEl = document.getElementById("cover-title-on");
+const coverTitleSettingsEl = document.getElementById("cover-title-settings");
+const coverTitleOwnEl = document.getElementById("cover-title-own");
+const coverCountOwnEl = document.getElementById("cover-count-own");
+const coverTitleTextEl = document.getElementById("cover-title-text");
+const coverCountEl = document.getElementById("cover-count");
+const coverSubtitleEl = document.getElementById("cover-subtitle");
+const coverLicenceEl = document.getElementById("cover-licence");
+const coverTitleFontEl = document.getElementById("cover-title-font");
+const coverTextFontEl = document.getElementById("cover-text-font");
+const coverTitleHelpEl = document.getElementById("cover-title-help");
+const coverPreviewEl = document.getElementById("cover-preview");
+const coverPreviewImageEl = document.getElementById("cover-preview-image");
+const coverPreviewStatusEl = document.getElementById("cover-preview-status");
+const coverShuffleButton = document.getElementById("cover-shuffle-button");
 const coverCollageIncludeListEl = document.getElementById("cover-collage-include-list");
 const pageUnitEl = document.getElementById("page-unit");
 const dpiEl = document.getElementById("dpi");
@@ -70,6 +85,7 @@ const sheetsCopyEl = document.getElementById("sheets-copy");
 
 const upscaleScaleEl = document.getElementById("upscale-scale");
 const upscaleSaveAsEl = document.getElementById("upscale-save-as");
+const upscaleDpiEl = document.getElementById("upscale-dpi");
 const quickJobsSectionEl = document.getElementById("quick-jobs-section");
 
 const scanButton = document.getElementById("scan-button");
@@ -324,7 +340,8 @@ function updateSheetLayoutControls() {
   }
 }
 
-// What the check said about sheets depends on the layout, so it is said again.
+// What the check said about sheets depends on the layout, and its print size
+// on the DPI to upscale at, so it is said again when either changes.
 function refreshScanSheetCounts() {
   if (generationState.busy) {
     return;
@@ -369,6 +386,17 @@ function validateDpiSetting() {
   const { dpi } = readOutputQualitySettings();
   if (!Number.isFinite(dpi) || dpi <= 0 || dpi > 1200) {
     reportSettingsProblem("DPI must be between 1 and 1200.", dpiEl);
+    return false;
+  }
+
+  return true;
+}
+
+// Empty keeps each file's own DPI, so only a number given is checked.
+function validateUpscaleDpi() {
+  const dpi = readUpscaleDpi();
+  if (dpi !== null && (!Number.isInteger(dpi) || dpi <= 0 || dpi > 1200)) {
+    reportSettingsProblem("DPI must be a whole number from 1 to 1200, or empty to keep each file's own.", upscaleDpiEl);
     return false;
   }
 
@@ -564,6 +592,9 @@ function readCoverCollagePayload(folderPath = readWorkingFolderPath(), outputPat
     format: commonSettings.format,
     collage_template: readSelectedCoverCollageTemplate(),
     selected_cover_images: readSelectedCoverCollageImages(),
+    cover_title: readCoverTitle(),
+    // The previewed cover's, so Make cover saves exactly what was shown.
+    seed: coverState.seed,
     ...readOutputQualitySettings(),
   };
 }
@@ -578,6 +609,7 @@ function buildBatchCoverCollagePayload() {
     page_height: commonSettings.page_height,
     format: commonSettings.format,
     collage_template: readSelectedCoverCollageTemplate(),
+    cover_title: readCoverTitle(),
     ...readOutputQualitySettings(),
   };
 }
@@ -594,14 +626,19 @@ function readUpscaleSaveAs() {
 
 const SAVE_AS_NAMES = { both: "PNG and JPG", png: "PNG", jpg: "JPG" };
 
-// Resizing uses only the DPI from step 2: the images keep their own shape.
+// The DPI written into each file, or null to keep each file's own.
+function readUpscaleDpi() {
+  const typed = upscaleDpiEl?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
 function readUpscalePayload() {
   return {
     folder_path: readWorkingFolderPath(),
     output_path: outputFolderEl.value.trim(),
     scale: readUpscaleScale(),
     save_as: readUpscaleSaveAs(),
-    dpi: readOutputQualitySettings().dpi,
+    dpi: readUpscaleDpi(),
   };
 }
 
@@ -612,7 +649,7 @@ function buildBatchUpscalePayload() {
     selected_subfolders: getSelectedBatchFolderPaths(),
     scale: readUpscaleScale(),
     save_as: readUpscaleSaveAs(),
-    dpi: readOutputQualitySettings().dpi,
+    dpi: readUpscaleDpi(),
   };
 }
 
@@ -1001,6 +1038,12 @@ function updateOutputActionState() {
   upscaleButton.textContent = getUpscaleButtonLabel();
   generateButton.disabled = !generationReady || generationState.busy;
   coverCollageButton.disabled = !coverCollageReady || generationState.busy;
+  if (coverShuffleButton) {
+    coverShuffleButton.disabled = !canPreviewCover() || generationState.busy;
+  }
+  if (coverPreviewEl && !canPreviewCover()) {
+    coverPreviewEl.hidden = true;
+  }
   upscaleButton.disabled = !upscaleReady || generationState.busy;
   [scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {
     if (button) {
@@ -1124,6 +1167,7 @@ function applyGenerationMode() {
   modeStepCopyEl.textContent = config.modeStepCopy;
   folderStepCopyEl.textContent = config.folderStepCopy;
   outputStepCopyEl.textContent = config.outputStepCopy;
+  updateCoverTitleControls();
   generateButton.textContent = getGenerationButtonLabel();
   updateSubfolderControlVisibility();
   updatePreviewVideoControls();
@@ -1418,8 +1462,95 @@ function renderScanSummary(result) {
     badgeLabel: "Ready",
     message: describeFoundImages(imageCount, fullSheets),
     notes: [describeImageFolders(result.image_folders), describeLeftOverTip(imageCount, fullSheets)],
+    summaryRows: describeCheckedSizes(result.image_sizes),
     sections: [renderListSection("First few files", sampleFiles)],
   });
+}
+
+// Sizes and DPI, as read from the files by the server (services/image_facts.py).
+const CM_PER_INCH = 2.54;
+
+function formatLength(value) {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+// No-break spaces keep each measurement on one line: a narrow card breaks at " · ".
+const NBSP = "\u00a0";
+
+function measurement(across, down, unit) {
+  return [across, "×", down, unit].join(NBSP);
+}
+
+function describePixels({ width, height }) {
+  return measurement(width, height, "px");
+}
+
+function describePrintSize({ width, height }, dpi) {
+  const inches = measurement(formatLength(width / dpi), formatLength(height / dpi), "in");
+  const cm = measurement(formatLength((width / dpi) * CM_PER_INCH), formatLength((height / dpi) * CM_PER_INCH), "cm");
+  return `${inches} · ${cm}`;
+}
+
+// "6000 × 6000 px · 20 × 20 in · 50.8 × 50.8 cm" at the DPI the file carries.
+function describeImageSize(size) {
+  const pixels = describePixels(size);
+  return size.dpi > 0 ? `${pixels} · ${describePrintSize(size, size.dpi)}` : `${pixels} · no DPI saved`;
+}
+
+function sameSize(first, second) {
+  return first.width === second.width && first.height === second.height;
+}
+
+function describeDpiCounts(counts, noun) {
+  if (!Array.isArray(counts) || counts.length === 0) {
+    return "";
+  }
+  const name = (dpi) => (dpi ? `${dpi} DPI` : "none saved");
+  if (counts.length === 1) {
+    return name(counts[0].dpi);
+  }
+  return counts.map(({ dpi, files }) => `${name(dpi)} (${pluralize(files, noun)})`).join(", ");
+}
+
+// In the folder check: what the images are now, and how big they print at the
+// DPI "Resize or change format" would give them (or their own, left empty).
+function describeCheckedSizes(sizes) {
+  if (!sizes?.largest || !sizes?.smallest) {
+    return [];
+  }
+  const { smallest, largest } = sizes;
+  const dpi = readUpscaleDpi() || largest.dpi;
+  return [
+    {
+      label: "Sizes",
+      value: sameSize(smallest, largest) ? describePixels(largest) : `${describePixels(smallest)} to ${describePixels(largest)}`,
+    },
+    { label: "DPI now", value: describeDpiCounts(sizes.dpi, "image") },
+    {
+      label: dpi > 0 ? `At ${dpi} DPI` : "Print size",
+      value: dpi > 0 ? `up to ${describePrintSize(largest, dpi)}` : null,
+    },
+  ];
+}
+
+// After upscaling: the DPI the files carry, and the largest and smallest as saved.
+function describeSavedSizes(sizes, requestedDpi) {
+  if (!sizes?.largest || !sizes?.smallest) {
+    return [];
+  }
+  const { smallest, largest } = sizes;
+  const dpi = describeDpiCounts(sizes.dpi, "file");
+  const sizeRows = sameSize(smallest, largest) && smallest.dpi === largest.dpi
+    ? [{ label: "Size", value: describeImageSize(largest) }]
+    : [
+      { label: "Largest", value: describeImageSize(largest) },
+      { label: "Smallest", value: describeImageSize(smallest) },
+    ];
+  return [
+    { label: "DPI", value: requestedDpi === null ? `each file's own: ${dpi}` : dpi },
+    ...sizeRows,
+  ];
 }
 
 // A bundle that keeps each format in a folder of its own ("PNG Files" beside
@@ -1520,6 +1651,7 @@ function renderBatchSummary(result, kind) {
     summaryRows = [
       { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
       { label: result.scale === 1 ? "Images saved" : "Images upscaled", value: pluralize(sum("total_images"), "image") },
+      ...describeSavedSizes(result.image_sizes, result.dpi ?? null),
     ];
   } else {
     summaryRows = [
@@ -1609,6 +1741,7 @@ function renderUpscaleSummary(result) {
       describeTooLargeToUpscale(tooLarge, result.scale),
       describeSameNameFiles(sameName, result.own_format),
     ],
+    summaryRows: describeSavedSizes(result.image_sizes, result.dpi ?? null),
     sections: imageCount > 0
       ? [
         renderPathSection("PNG files", result.png_folder, "Copy the PNG folder path", { folder: true }),
@@ -1820,6 +1953,8 @@ async function scanCurrentFolder({ preserveSubfolderPicker = false } = {}) {
   if (generationState.mode === "batch") {
     setBatchParentScanComplete(true);
   }
+  applyCoverTitleSuggestion(result, scannedFolderPath);
+  scheduleCoverPreview();
 
   if (Array.isArray(result.available_subfolders) && result.available_subfolders.length > 0) {
     // Making images for every bundle is the usual case, so a fresh list starts
@@ -2308,6 +2443,181 @@ folderBrowserEl?.addEventListener("close", () => {
   folderBrowserState.requestId += 1;
 });
 
+// The cover's title panel. Its title and count come from the folder checked,
+// worded by the server (suggested_title and suggested_count); in Many bundles,
+// each bundle's are its own, so only the lines and fonts shared by all are asked.
+const coverState = {
+  // The seed of the cover previewed; null until there is one, and after Shuffle.
+  seed: null,
+  folder: null,
+  requestId: 0,
+  timer: 0,
+};
+const COVER_FONTS_STORAGE_KEY = "pasteup.coverFonts";
+
+function readCoverTitle() {
+  if (!coverTitleOnEl?.checked) {
+    return null;
+  }
+  const eachBundlesOwn = generationState.mode === "batch";
+  return {
+    title: eachBundlesOwn ? null : coverTitleTextEl?.value ?? null,
+    count: eachBundlesOwn ? null : coverCountEl?.value ?? null,
+    subtitle: coverSubtitleEl?.value ?? "",
+    licence: coverLicenceEl?.value ?? "",
+    title_font: coverTitleFontEl?.value || coverTitleFontEl?.dataset.default,
+    text_font: coverTextFontEl?.value || coverTextFontEl?.dataset.default,
+  };
+}
+
+// Filled in afresh for each new folder; the seller's changes stay while it's the same one.
+function applyCoverTitleSuggestion(result, folderPath) {
+  if (!result?.valid || coverState.folder === folderPath) {
+    return;
+  }
+  coverState.folder = folderPath;
+  coverState.seed = null;
+  if (coverTitleTextEl) {
+    coverTitleTextEl.value = result.suggested_title ?? "";
+  }
+  if (coverCountEl) {
+    coverCountEl.value = result.suggested_count ?? "";
+  }
+}
+
+function updateCoverTitleControls() {
+  const eachBundlesOwn = generationState.mode === "batch";
+  if (coverTitleSettingsEl) {
+    coverTitleSettingsEl.hidden = !coverTitleOnEl?.checked;
+  }
+  [coverTitleOwnEl, coverCountOwnEl].forEach((field) => {
+    if (field) {
+      field.hidden = eachBundlesOwn;
+    }
+  });
+  if (coverTitleHelpEl) {
+    coverTitleHelpEl.textContent = eachBundlesOwn
+      ? "Each bundle's title comes from its folder's name, and its count from its images. Empty a line to leave it out."
+      : "Filled in from the folder's name and its images. Change any line, or empty it to leave it out. Fonts include every font installed on this computer.";
+  }
+}
+
+// One bundle's cover only: in Many bundles, each bundle's differs.
+function canPreviewCover() {
+  return generationState.mode !== "batch" && generationState.singleFolderReady;
+}
+
+function scheduleCoverPreview({ shuffle = false } = {}) {
+  clearTimeout(coverState.timer);
+  if (shuffle) {
+    coverState.seed = null;
+  }
+  // Typing redraws it once the seller pauses, not at each key.
+  coverState.timer = setTimeout(refreshCoverPreview, shuffle ? 0 : 450);
+}
+
+async function refreshCoverPreview() {
+  if (!canPreviewCover() || !coverPreviewEl) {
+    if (coverPreviewEl) {
+      coverPreviewEl.hidden = true;
+    }
+    return;
+  }
+  const requestId = ++coverState.requestId;
+  coverPreviewEl.hidden = false;
+  coverPreviewEl.setAttribute("aria-busy", "true");
+  coverPreviewStatusEl.classList.remove("status-error");
+  coverPreviewStatusEl.textContent = "Drawing the preview…";
+  const { ok, data, errorMessage } = await postJson("/api/jobs/preview-cover-collage", readCoverCollagePayload());
+  // Only the latest answer is shown, so a slow one can't replace a newer one.
+  if (requestId !== coverState.requestId) {
+    return;
+  }
+  coverPreviewEl.setAttribute("aria-busy", "false");
+  if (!ok) {
+    coverPreviewStatusEl.classList.add("status-error");
+    coverPreviewStatusEl.textContent = errorMessage;
+    return;
+  }
+  coverState.seed = data.seed;
+  coverPreviewImageEl.width = data.width;
+  coverPreviewImageEl.height = data.height;
+  coverPreviewImageEl.src = data.image;
+  coverPreviewStatusEl.textContent = "Make cover saves this cover at full size. Shuffle picks other images.";
+}
+
+function readRememberedCoverFonts() {
+  try {
+    return JSON.parse(localStorage.getItem(COVER_FONTS_STORAGE_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberCoverFonts() {
+  try {
+    localStorage.setItem(COVER_FONTS_STORAGE_KEY, JSON.stringify({
+      title: coverTitleFontEl?.value,
+      text: coverTextFontEl?.value,
+    }));
+  } catch {
+    // Without storage, the fonts are chosen again next time.
+  }
+}
+
+function fillFontSelect(select, fonts, chosen) {
+  if (!select) {
+    return;
+  }
+  const groups = [["bundled", "Pasteup's fonts"], ["installed", "On this computer"]]
+    .map(([source, label]) => {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      fonts.filter((font) => font.source === source).forEach((font) => group.append(new Option(font.name, font.id)));
+      return group;
+    })
+    .filter((group) => group.children.length > 0);
+  select.replaceChildren(...groups);
+  select.value = fonts.some((font) => font.id === chosen) ? chosen : select.dataset.default;
+}
+
+// The computer's own fonts take a moment to read, so the page starts with
+// Pasteup's two and adds the rest when they arrive.
+async function loadCoverFonts() {
+  const { ok, data } = await getJson("/api/jobs/fonts");
+  if (!ok || !Array.isArray(data?.fonts)) {
+    return;
+  }
+  const remembered = readRememberedCoverFonts();
+  const before = [coverTitleFontEl?.value, coverTextFontEl?.value].join();
+  fillFontSelect(coverTitleFontEl, data.fonts, remembered.title || coverTitleFontEl?.value);
+  fillFontSelect(coverTextFontEl, data.fonts, remembered.text || coverTextFontEl?.value);
+  if ([coverTitleFontEl?.value, coverTextFontEl?.value].join() !== before) {
+    scheduleCoverPreview();
+  }
+}
+
+coverTitleOnEl?.addEventListener("change", () => {
+  updateCoverTitleControls();
+  scheduleCoverPreview();
+});
+[coverTitleTextEl, coverCountEl, coverSubtitleEl, coverLicenceEl].forEach((field) => {
+  field?.addEventListener("input", () => scheduleCoverPreview());
+});
+[coverTitleFontEl, coverTextFontEl].forEach((select) => {
+  select?.addEventListener("change", () => {
+    rememberCoverFonts();
+    scheduleCoverPreview();
+  });
+});
+// The cover's shape and images change with these too.
+[coverCollageTemplateEl, coverCollageIncludeListEl, pageWidthEl, pageHeightEl, pageUnitEl].forEach((field) => {
+  field?.addEventListener("change", () => scheduleCoverPreview());
+});
+coverShuffleButton?.addEventListener("click", () => scheduleCoverPreview({ shuffle: true }));
+updateCoverTitleControls();
+loadCoverFonts();
+
 async function runCoverCollage() {
   const selectedTemplateLabel = readSelectedCoverCollageTemplateLabel();
 
@@ -2373,9 +2683,11 @@ async function runUpscale() {
 // The button says what it will do: upscale, or only save in another format.
 upscaleScaleEl?.addEventListener("change", updateOutputActionState);
 upscaleSaveAsEl?.addEventListener("change", updateOutputActionState);
+// The folder check's print size is at this DPI.
+upscaleDpiEl?.addEventListener("input", refreshScanSheetCounts);
 
 upscaleButton?.addEventListener("click", async () => {
-  if (upscaleButton.disabled || !validateDpiSetting()) {
+  if (upscaleButton.disabled || !validateUpscaleDpi()) {
     return;
   }
 

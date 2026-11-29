@@ -7,7 +7,11 @@ format, since it already has both.
 
 At scale 1 the images keep their size and only their format changes: this is
 how a bundle of PNGs gets a JPG of each. An image already in the format asked
-for is then copied as it is, rather than saved again.
+for is then copied as it is, rather than saved again, with only the DPI written
+in it changed (services/dpi_stamp.py), so its pixels stay exactly as they were.
+
+The DPI asked for is written into every file. None keeps each file's own: an
+image saved again carries the DPI its source had, or none if it had none.
 
 Lanczos resampling makes an image bigger without blocks or jagged edges, but
 it can't add detail the image doesn't have, so at 4x clip art comes out soft.
@@ -26,6 +30,8 @@ from typing import Callable, Mapping, Sequence
 from PIL import Image
 
 from mullion import flatten_onto, open_path, validate_dpi
+from pasteup.services.dpi_stamp import format_of, with_dpi
+from pasteup.services.image_facts import read_image_facts
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +118,7 @@ def upscale_images(
     output_dir: Path,
     *,
     scale: int,
-    dpi: int,
+    dpi: int | None,
     formats: Sequence[str] = BOTH_FORMATS,
     report: Callable[[int, int], None] | None = None,
 ) -> UpscaleSummary:
@@ -137,7 +143,7 @@ def upscale_format_folders(
     output_dir: Path,
     *,
     scale: int,
-    dpi: int,
+    dpi: int | None,
     report: Callable[[int, int], None] | None = None,
 ) -> UpscaleSummary:
     """Upscale a bundle's format folders, each image into the folder of its
@@ -156,16 +162,16 @@ def upscale_format_folders(
     return _upscale_all(plan, summary, resolved_dpi, report)
 
 
-def _check_settings(scale: int, dpi: int) -> int:
+def _check_settings(scale: int, dpi: int | None) -> int | None:
     if scale not in SCALE_FACTORS:
         raise ValueError(f"Scale must be one of {', '.join(map(str, SCALE_FACTORS))}.")
-    return validate_dpi(dpi)
+    return None if dpi is None else validate_dpi(dpi)
 
 
 def _upscale_all(
     plan: Sequence[tuple[Path, tuple[str, ...]]],
     summary: UpscaleSummary,
-    dpi: int,
+    dpi: int | None,
     report: Callable[[int, int], None] | None,
 ) -> UpscaleSummary:
     report = report or _ignore_progress
@@ -176,7 +182,7 @@ def _upscale_all(
     return summary
 
 
-def _upscale_one(path: Path, formats: tuple[str, ...], summary: UpscaleSummary, dpi: int) -> None:
+def _upscale_one(path: Path, formats: tuple[str, ...], summary: UpscaleSummary, dpi: int | None) -> None:
     scale = summary.scale
     # At the same size, a file already in a format asked for is copied as is.
     copied = [f for f in formats if scale == 1 and _FORMAT_OF_SUFFIX.get(path.suffix.lower()) == f]
@@ -184,6 +190,10 @@ def _upscale_one(path: Path, formats: tuple[str, ...], summary: UpscaleSummary, 
         # Read even when it is only copied, so a file that isn't an image is
         # skipped rather than passed on.
         upscaled = _upscale(path, scale) if len(copied) < len(formats) else _check_readable(path)
+        # Copies whose DPI can't be set in place are saved again instead.
+        copies = {f: _copy(path, summary, f, dpi) for f in copied}
+        if upscaled is None and None in copies.values():
+            upscaled = _upscale(path, scale)
     except _TooLarge:
         summary.too_large.append(path.name)
         return
@@ -192,14 +202,18 @@ def _upscale_one(path: Path, formats: tuple[str, ...], summary: UpscaleSummary, 
         logger.warning("Skipping unreadable image '%s': %s", path, exc)
         return
 
+    # Without a DPI asked for, an image saved again keeps its source's.
+    dpi_to_write = dpi if dpi is not None else _own_dpi(path)
     for image_format in formats:
-        if image_format in copied:
-            saved = _copy(path, summary, image_format)
-        else:
-            saved = _save(upscaled, summary, path.stem, dpi, image_format)
+        saved = copies.get(image_format) or _save(upscaled, summary, path.stem, dpi_to_write, image_format)
         summary.output_files.append(saved)
         summary.saved[image_format] += 1
     summary.upscaled.append(path.name)
+
+
+def _own_dpi(path: Path) -> int | None:
+    facts = read_image_facts(path)
+    return facts.dpi if facts else None
 
 
 def _ignore_progress(done: int, total: int) -> None:
@@ -257,20 +271,35 @@ def _output_path(summary: UpscaleSummary, stem: str, image_format: str) -> Path:
     return folder / f"{stem}.{image_format}"
 
 
-def _save(image: Image.Image, summary: UpscaleSummary, stem: str, dpi: int, image_format: str) -> str:
+def _save(image: Image.Image, summary: UpscaleSummary, stem: str, dpi: int | None, image_format: str) -> str:
     path = _output_path(summary, stem, image_format)
+    # No DPI to write leaves the file without one, as its source was.
+    resolution = {"dpi": (dpi, dpi)} if dpi is not None else {}
     if image_format == "png":
         # Not optimize=True, as the exporter's pages are: on a 4x upscale it
         # tripled the time for a file no smaller.
-        image.save(path, format="PNG", compress_level=6, dpi=(dpi, dpi))
+        image.save(path, format="PNG", compress_level=6, **resolution)
     else:
         # JPEG has no transparency; the same settings as exported pages.
         jpg_image = image if image.mode == "RGB" else flatten_onto(image)
-        jpg_image.save(path, format="JPEG", quality=95, optimize=True, subsampling=0, dpi=(dpi, dpi))
+        jpg_image.save(path, format="JPEG", quality=95, optimize=True, subsampling=0, **resolution)
     return str(path)
 
 
-def _copy(source: Path, summary: UpscaleSummary, image_format: str) -> str:
+def _copy(source: Path, summary: UpscaleSummary, image_format: str, dpi: int | None) -> str | None:
+    """The file copied as it is, with only its DPI changed when one is asked for.
+
+    None when its DPI can't be set without saving it again, as for a file whose
+    name says PNG but which isn't one: saved again, it becomes the PNG its name says.
+    """
+    if dpi is None:
+        path = _output_path(summary, source.stem, image_format)
+        shutil.copyfile(source, path)
+        return str(path)
+    data = source.read_bytes()
+    stamped = with_dpi(data, dpi) if format_of(data) == image_format else None
+    if stamped is None:
+        return None
     path = _output_path(summary, source.stem, image_format)
-    shutil.copyfile(source, path)
+    path.write_bytes(stamped)
     return str(path)

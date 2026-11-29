@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from pasteup.services.image_facts import SizeSummary, summarize_image_facts
+
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 DEFAULT_SAMPLE_SIZE = 5
 IMAGES_PER_PAGE_ESTIMATE = 12
@@ -44,6 +46,7 @@ def scan_folder(
     sample_size: int = DEFAULT_SAMPLE_SIZE,
     *,
     leave_out: Path | None = None,
+    measure: bool = False,
 ) -> dict[str, object]:
     """Scan a folder for supported image files.
 
@@ -51,7 +54,8 @@ def scan_folder(
     them in format folders such as "PNG Files", those of one of them (see
     ``find_bundle_images``). A folder without images lists the folders inside
     it instead, apart from ``leave_out``: where results are saved, which is
-    no bundle.
+    no bundle. ``measure`` also reads each image's size and DPI from its file,
+    as ``image_sizes``: for the folder check, not for jobs that list a folder's images.
     """
     normalized_sample_size = max(0, sample_size)
 
@@ -138,6 +142,7 @@ def scan_folder(
         available_subfolders=[],
         message=f"Found {image_count} supported image file(s).",
         image_folders=bundle_images.folder_names,
+        image_sizes=summarize_image_facts(bundle_images.paths) if measure else None,
     )
 
 
@@ -150,6 +155,7 @@ def _build_response(
     available_subfolders: list[dict[str, str]],
     message: str,
     image_folders: list[str] | None = None,
+    image_sizes: SizeSummary | None = None,
 ) -> dict[str, object]:
     return {
         "valid": valid,
@@ -159,6 +165,7 @@ def _build_response(
         "available_subfolders": available_subfolders,
         "message": message,
         "image_folders": image_folders or [],
+        "image_sizes": image_sizes,
     }
 
 

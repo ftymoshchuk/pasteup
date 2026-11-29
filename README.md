@@ -12,12 +12,18 @@ publishing: cut out by hand and pasted onto a layout board.
   DPI: as a **showcase**, side by side in rows that fill each sheet, or in a
   4x3 grid.
 - **Cover collage:** a single page in one of three layouts, for a listing's
-  main image.
+  main image, with a title panel over its centre: the bundle's title (its
+  folder's name without its number), its count, a subtitle and a small line,
+  each one editable. Pick the fonts from Pasteup's own and every font
+  installed on your computer; a preview shows the cover before it's saved, and
+  **Shuffle** picks other images.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
 - **Resize or change format:** every image made 2x, 3x or 4x bigger, or kept
-  at its size in another format, such as a JPG of each PNG. Straight after
-  picking the folder, with no sheets needed. Saved in a `PNG` and a `JPG`
+  at its size in another format, such as a JPG of each PNG, or set to 300 DPI
+  with its pixels untouched. Straight after picking the folder, with no sheets
+  needed. The folder check and the result show each size in pixels, inches
+  and centimetres, and the DPI the files carry. Saved in a `PNG` and a `JPG`
   folder, or only one: the PNG keeps any transparency, the JPG is on white.
 - **Clean-up:** transparent PNGs land on white instead of black, phone photos
   are turned upright, and near-white backgrounds can be removed.
@@ -237,6 +243,13 @@ Validates a folder and scans for supported image files.
   folders inside it, each with `display_name` and `full_path`, for picking one
   bundle or listing many. Hidden folders, `__MACOSX` and `---Created---` are
   left out. Empty when the folder has images.
+- `image_sizes` (object or null): the images' sizes and DPI, read from their
+  files: `files`, `smallest` and `largest` (each `width`, `height` and `dpi`,
+  which is null for a file that carries none), and `dpi`, how many files carry
+  each DPI, as a list of `dpi` and `files`, the most common first.
+- `suggested_title` (str or null): a cover's title from the folder's name,
+  without its number (`01. Watercolor Flowers` gives `Watercolor Flowers`).
+- `suggested_count` (str or null): a cover's count line, as `40 Clipart`.
 - `message` (str): summary or error detail.
 
 ### `POST /api/jobs/pick-folder`
@@ -476,11 +489,29 @@ Makes one cover image for a folder: its images arranged in one of three layouts.
   "page_height": 3000,
   "format": "JPG",
   "collage_template": "randomized-grid",
-  "selected_cover_images": ["cover001.jpg", "cover002.png"]
+  "selected_cover_images": ["cover001.jpg", "cover002.png"],
+  "cover_title": {
+    "title": "Watercolor Flowers",
+    "count": "40 Clipart",
+    "subtitle": "Clipart Bundle",
+    "licence": "Commercial License",
+    "title_font": "bundled:caveat-bold",
+    "text_font": "bundled:patrick-hand"
+  },
+  "seed": 1802147930
 }
 ```
 - `collage_template` (`randomized-grid` | `feature-spread` | `center-stage`,
   default `randomized-grid`): the layout.
+- `cover_title` (object, optional): a title panel over the cover's centre;
+  without it, the cover has no text. Every field is optional. A null or absent
+  `title` is the folder's name without its number, and a null `count` is its
+  number of images, as `40 Clipart`; `subtitle` and `licence` default to
+  `Clipart Bundle` and `Commercial License`. An empty line is left out. The
+  fonts are ids from `GET /api/jobs/fonts`; one no longer on the computer is
+  refused.
+- `seed` (int, optional): chooses the cover's images. The same seed makes the
+  same cover; without one, a new cover is made each time.
 - `image_fit` (`cover` | `contain`, default `cover`): `cover` fills each tile
   and crops the overflow; `contain` fits the whole image and leaves margins.
 - `selected_cover_images` (list of file names, optional): use only these files.
@@ -495,7 +526,29 @@ Makes one cover image for a folder: its images arranged in one of three layouts.
 - `output_files` (list[str]): the cover's file path
 - `output_path` (str)
 - `page_geometry` (str): resolved page size
+- `seed` (int): the seed it was made with, to make it again
 - `message` (str)
+
+### `POST /api/jobs/preview-cover-collage`
+The cover `/generate-cover-collage` would save for the same request, drawn with
+its longest side 900 px, without saving anything. Send its `seed` with the save
+request to save exactly the cover previewed.
+
+**Response fields**
+- `image` (str): the cover as a `data:image/jpeg;base64,...` URL
+- `width`, `height` (int)
+- `seed` (int)
+- `total_images` (int), `message` (str)
+
+### `GET /api/jobs/fonts`
+The fonts a cover's title can use: Pasteup's own two (Caveat Bold and Patrick
+Hand, under the SIL Open Font License), then every font installed on the
+computer, by family and style.
+
+**Response fields**
+- `fonts` (list): each with `id`, `name` and `source` (`bundled` or
+  `installed`)
+- `default_title_font`, `default_text_font` (str): font ids
 
 ### `POST /api/jobs/generate-cover-collage-batch`
 Makes one cover per bundle folder, as `/generate-all-folders` does for sheets.
@@ -512,8 +565,9 @@ Makes one cover per bundle folder, as `/generate-all-folders` does for sheets.
   "collage_template": "feature-spread"
 }
 ```
-`collage_template`, `image_fit` and the output quality fields work as for
-`/generate-cover-collage`.
+`collage_template`, `image_fit`, `cover_title`, `seed` and the output quality
+fields work as for `/generate-cover-collage`. A null `title` or `count` is each
+bundle's own.
 
 **Response fields**
 - `success` (bool)
@@ -553,8 +607,9 @@ but adds no detail.
   becomes. `1` keeps the size, to change only the format: an image already in
   a format it is saved in is then copied as it is, rather than saved again.
 - `save_as` (`both` | `png` | `jpg`, default `both`): the formats to save.
-- `dpi` (int, 1-1200, default `300`): stamped into every file saved, though not
-  into one copied as it is.
+- `dpi` (int, 1-1200, or null; default `300`): written into every file. An
+  image copied as it is keeps its pixels exactly: only the DPI written in it
+  changes. Null keeps each file's own.
 - Each file keeps its image's name, so upscaling again replaces what the last
   run made.
 - Loose files sharing a name in different formats, such as `art.png` and
@@ -577,6 +632,9 @@ but adds no detail.
 - `too_large_files` (list[str]): images left out for passing the cap
 - `same_name_files` (list[str]): files left out for sharing a name with the
   image that was used
+- `dpi` (int or null): as asked
+- `image_sizes` (object or null): the saved files' sizes and DPI, read back
+  from them, as for `scan-folder`
 - `message` (str)
 
 ### `POST /api/jobs/upscale-images-batch`
@@ -605,7 +663,9 @@ folder does: it is never taken for a bundle.
 - `scale` (int)
 - `bundle_results` (list): per bundle, `folder_name`, `success`,
   `total_images`, `output_path`, `images_skipped`, `too_large_files`,
-  `same_name_files` and `message`
+  `same_name_files`, `image_sizes` and `message`
+- `dpi` (int or null), `image_sizes` (object or null): as for one bundle, for
+  every bundle's files together
 - `message` (str)
 
 ### Background runs: `POST /api/jobs/runs/...`
@@ -686,7 +746,10 @@ during a batch goes back to showing its progress.
      last page. Either can come with an MP4 preview video.
    - **Cover collage:** one cover in the chosen layout
      (`POST /api/jobs/generate-cover-collage`, or
-     `POST /api/jobs/generate-cover-collage-batch`). **Only use certain images**
+     `POST /api/jobs/generate-cover-collage-batch`), with a title panel whose
+     lines and fonts you choose. A preview shows it first
+     (`POST /api/jobs/preview-cover-collage`); **Shuffle** picks other images,
+     and **Make cover** saves the cover shown. **Only use certain images**
      limits it to the files you name.
    Making images for many bundles, or resizing, shows which bundle it's on,
    how many are left and how long it has taken. Reloading the page keeps

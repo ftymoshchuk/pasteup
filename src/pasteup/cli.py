@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import socket
 import sys
 import threading
@@ -76,11 +75,11 @@ def main(argv: list[str] | None = None) -> None:
     else:
         print("Open that address in your browser.")
     print("Keep this window open while you use Pasteup; press Ctrl+C to stop it.")
-    if shutil.which("ffmpeg") is None:
-        print(
-            "Note: preview videos need ffmpeg (https://ffmpeg.org), which isn't installed. "
-            "Everything else works."
-        )
+    # Imported here, not at the top, so `pasteup --help` stays instant.
+    from pasteup.services.video_exporter import ffmpeg_install_advice, find_ffmpeg
+
+    if find_ffmpeg() is None:
+        print(f"Note: preview videos need ffmpeg, which isn't installed. {ffmpeg_install_advice()}. Everything else works.")
     sys.stdout.flush()
 
     # Imported here so `pasteup --help` and `--version` stay instant.

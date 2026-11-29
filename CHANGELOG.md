@@ -7,6 +7,42 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A preview video could fail on a Mac with ffmpeg installed: Pasteup looked for
+  it only on PATH, which a Pasteup started from a launcher may not share with
+  Terminal. It now also looks where Homebrew and MacPorts put it. An ffmpeg
+  built without libx264 uses Apple's encoder or OpenH264 instead of failing
+  with "Unknown encoder".
+- Without ffmpeg, the page says so beside **Also make a preview video**, with
+  the command to install it, instead of only after the sheets are made; the
+  box is switched off until it's installed.
+
+### Added
+- Covers have a title panel over their centre: the bundle's title (its folder's
+  name without its number), its count, a subtitle and a small line, each
+  filled in and editable, or left out when emptied. In **Many bundles**, each
+  bundle's title and count are its own. (`cover_title` on the cover requests;
+  #25 asks for this text, on a layout of its own still to come.)
+- The title's font and the text's font can be any of Pasteup's own two or any
+  font installed on the computer, including fonts bought and installed for a
+  shop. The choice is remembered. (`GET /api/jobs/fonts`)
+- The cover is previewed on the page before it's saved, and redrawn as its
+  lines and fonts change; **Shuffle** picks other images, and **Make cover**
+  saves exactly the cover shown. (`POST /api/jobs/preview-cover-collage`,
+  `seed` on the cover requests)
+- **DPI** in **Resize or change format**, where it used to come from step 2's
+  page set-up further down. Left empty, each file keeps its own. With **Same
+  size**, a PNG or JPG already in its format keeps its pixels exactly and only
+  the DPI written in it changes: the PNG's pHYs chunk, and the JPG's JFIF
+  header, EXIF resolution and Photoshop resolution where it has them, without
+  saving it again. It used to be copied as it was, so its DPI never changed.
+  (`dpi: null` on the upscale requests keeps each file's own.)
+- The folder check shows the images' sizes in pixels, the DPI they carry now,
+  and how big they print at the DPI in **Resize or change format**.
+- After resizing, the result shows the DPI the files carry and the largest and
+  smallest in pixels, inches and centimetres, read back from the files saved.
+  (`image_sizes` on the scan and upscale answers)
+
 ### Changed
 - A click in the **Bundle folder** or **Saves to** field opens your computer's
   folder window, as **Browse…** does, where it used to only put the cursor

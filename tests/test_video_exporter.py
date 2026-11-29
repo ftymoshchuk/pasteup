@@ -83,8 +83,11 @@ def test_build_preview_video_sorts_paths_before_encoding(
 
     captured: dict[str, list[str]] = {}
 
-    def _fake_run(command: list[str], check: bool, capture_output: bool, text: bool) -> None:
+    def _fake_run(command: list[str], **_options) -> subprocess.CompletedProcess:
+        if "-encoders" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=" V....D libx264  libx264 H.264\n")
         captured["command"] = command
+        return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr("pasteup.services.video_exporter.subprocess.run", _fake_run)
 
@@ -184,3 +187,60 @@ def test_an_unreadable_page_is_reported_not_raised_raw(tmp_path: Path, monkeypat
 
     with pytest.raises(RuntimeError, match="Could not read page page_001.png"):
         build_preview_video([str(broken_page)], tmp_path / "out", 1.0, "none", "preview.mp4")
+
+
+# Finding ffmpeg, and an encoder it has
+
+
+def _stand_in_ffmpeg(folder: Path, encoders: str) -> Path:
+    """An ffmpeg that only lists encoders, as `ffmpeg -encoders` does."""
+    folder.mkdir(parents=True, exist_ok=True)
+    binary = folder / "ffmpeg"
+    binary.write_text(f"#!/bin/sh\ncat <<'EOF'\n{encoders}\nEOF\n")
+    binary.chmod(0o755)
+    return binary
+
+
+def test_ffmpeg_is_found_where_homebrew_puts_it_when_path_lacks_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Pasteup started from a launcher can have a PATH without /opt/homebrew/bin."""
+    monkeypatch.setattr(video_exporter.shutil, "which", lambda _: None)
+    homebrew = tmp_path / "homebrew" / "bin"
+    monkeypatch.setattr(video_exporter, "FFMPEG_FOLDERS", (str(tmp_path / "nothing"), str(homebrew)))
+
+    assert video_exporter.find_ffmpeg() is None
+    binary = _stand_in_ffmpeg(homebrew, "")
+    assert video_exporter.find_ffmpeg() == str(binary)
+    binary.chmod(0o644)
+    assert video_exporter.find_ffmpeg() is None
+
+
+def test_without_ffmpeg_the_error_says_how_to_install_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = tmp_path / "page_001.png"
+    _create_image(page, "red")
+    monkeypatch.setattr(video_exporter, "find_ffmpeg", lambda: None)
+    monkeypatch.setattr(video_exporter.sys, "platform", "darwin")
+
+    with pytest.raises(RuntimeError, match="brew install ffmpeg"):
+        build_preview_video([str(page)], tmp_path, 2.0, "none", "preview.mp4")
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        (" V....D libx264  libx264 H.264\n V....D h264_videotoolbox  VideoToolbox", ("libx264", ())),
+        (" V....D h264_videotoolbox  VideoToolbox H.264\n V....D mpeg4  MPEG-4", ("h264_videotoolbox", ("-b:v", "8M"))),
+        (" V....D libopenh264  OpenH264 H.264", ("libopenh264", ("-b:v", "8M"))),
+    ],
+)
+def test_an_ffmpeg_without_libx264_uses_another_h264_encoder(tmp_path: Path, listed: str, expected: tuple) -> None:
+    """Some builds leave libx264 out, and videos failed with \"Unknown encoder\"."""
+    binary = _stand_in_ffmpeg(tmp_path, f"Encoders:\n V..... = Video\n ------\n{listed}")
+
+    assert video_exporter._h264_encoder(str(binary)) == expected
+
+
+def test_an_ffmpeg_with_no_h264_encoder_says_so(tmp_path: Path) -> None:
+    binary = _stand_in_ffmpeg(tmp_path, " V....D mpeg4  MPEG-4 part 2\n A....D aac  AAC")
+
+    with pytest.raises(RuntimeError, match="built without an H.264 encoder"):
+        video_exporter._h264_encoder(str(binary))
