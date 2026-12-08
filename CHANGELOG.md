@@ -7,6 +7,8 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
 ### Added
 - The page says which version of Pasteup you are running, at the top, and
   whether a newer one is out, with the command that updates it. The newest
@@ -178,7 +180,8 @@ The first release on PyPI.
   already running and moves to a free port when another program has 8000.
   `pasteup --shortcut` makes a double-click launcher.
 
-[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.2.0...v0.3.0
