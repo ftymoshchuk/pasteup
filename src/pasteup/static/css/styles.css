@@ -202,6 +202,43 @@ a {
   color: var(--ink-soft);
 }
 
+/* ---------- Version note ---------- */
+
+.version-note {
+  font-family: var(--font-label);
+  font-size: 1.1rem;
+  color: var(--ink-soft);
+  text-align: right;
+}
+
+.version-note__message:empty {
+  display: none;
+}
+
+.version-note[data-status="latest"] .version-note__message {
+  color: var(--success-ink);
+}
+
+/* An old version is the one state worth noticing: a note on the page, not a toast. */
+.version-note[data-status="outdated"] {
+  max-width: 24rem;
+  padding: 0.5rem 0.85rem;
+  background: var(--note);
+  color: var(--ink);
+  border: 2px solid var(--line);
+  border-radius: var(--wobble-soft);
+}
+
+.version-note[data-status="outdated"] .version-note__version {
+  font-weight: 700;
+}
+
+@media (max-width: 560px) {
+  .version-note {
+    text-align: left;
+  }
+}
+
 /* ---------- Layout ---------- */
 
 .layout {
