@@ -7,6 +7,13 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- The page says which version of Pasteup you are running, at the top, and
+  whether a newer one is out, with the command that updates it. The newest
+  release is asked of PyPI after the page has loaded, at most every six hours;
+  offline, the page shows the version and nothing more. Set
+  `PASTEUP_NO_UPDATE_CHECK=1` to never ask. (`GET /api/jobs/version`)
+
 ## [0.5.0] - 2026-11-29
 
 ### Added

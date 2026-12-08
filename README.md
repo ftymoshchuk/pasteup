@@ -51,7 +51,9 @@ pipx install pasteup
 uv tool install pasteup
 ```
 
-To update it later: `pipx upgrade pasteup` or `uv tool upgrade pasteup`. To try
+To update it later: `pipx upgrade pasteup` or `uv tool upgrade pasteup`, then
+restart Pasteup. The page shows the version you run and says when a newer one
+is out (**Update check**, under Run, says how it asks). To try
 it without installing anything: `uvx pasteup`.
 
 For changes not released yet, install from GitHub instead:
@@ -92,12 +94,21 @@ Pasteup somewhere else.
 Pasteup reads and writes files at the paths you give it and has no login, so
 keep it on `127.0.0.1` (the default). See [SECURITY.md](https://github.com/ftymoshchuk/pasteup/blob/main/SECURITY.md).
 
+### Update check
+Under its title the page shows the version running and, when it can tell,
+whether a newer release is on PyPI. To know, the app asks PyPI for the
+package's public release list, with no folder, file name or image in the
+request, when the page loads and at most once every six hours. Offline, or with
+`PASTEUP_NO_UPDATE_CHECK` set, the page shows the version and nothing more.
+
 ### Optional environment variables
 - `PASTEUP_INPUT_FOLDER`: prefills the input-folder field, e.g.
   `PASTEUP_INPUT_FOLDER=~/Pictures/clip-art pasteup`.
 - `PASTEUP_ALLOWED_HOSTS`: comma-separated host names to accept besides
   `localhost`, `127.0.0.1` and `[::1]`. Only for serving the app under another
   name on purpose.
+- `PASTEUP_NO_UPDATE_CHECK`: set to anything (e.g. `1`) so the page never asks
+  PyPI whether a newer Pasteup is out. See **Update check** below.
 
 ## Development
 ```bash
@@ -216,6 +227,21 @@ Health check endpoint.
 ```json
 {"status": "ok", "app": "pasteup", "version": "0.5.0"}
 ```
+
+### `GET /api/jobs/version`
+Whether a newer Pasteup is out, as the page shows it under the title. The
+newest release is asked of PyPI (the only request Pasteup makes to the
+internet; it sends nothing about you or your files), at most once every six
+hours, and `status` is `"unknown"` with an empty `message` when it can't be
+asked, when `PASTEUP_NO_UPDATE_CHECK` is set, or for a pre-release or
+development build.
+
+**Response**
+```json
+{"current": "0.5.0", "latest": "0.6.0", "status": "outdated",
+ "message": "Pasteup 0.6.0 is out. Run: pipx upgrade pasteup (or: uv tool upgrade pasteup), then restart Pasteup."}
+```
+`status` is `"latest"`, `"outdated"` or `"unknown"`.
 
 ### `POST /api/jobs/scan-folder`
 Validates a folder and scans for supported image files.
@@ -888,4 +914,5 @@ The handwriting fonts the app ships with, [Caveat](https://fonts.google.com/spec
 and [Patrick Hand](https://fonts.google.com/specimen/Patrick+Hand), are under the
 SIL Open Font License 1.1; their licence texts are in
 [src/pasteup/static/fonts](https://github.com/ftymoshchuk/pasteup/tree/main/src/pasteup/static/fonts). They are bundled rather
-than fetched, so the app needs no internet connection.
+than fetched, so the app needs no internet connection. The one thing that uses
+it, the update check, is skipped when offline.

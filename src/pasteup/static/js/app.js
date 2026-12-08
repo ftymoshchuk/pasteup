@@ -2931,6 +2931,25 @@ async function resumeRun() {
   await runExclusive(() => followRun(status));
 }
 
+// The page already names the version it runs. This adds whether a newer one is
+// out, once the server has asked; no answer leaves the page as it was.
+async function showVersionStatus() {
+  const noteEl = document.getElementById("version-note");
+  const messageEl = document.getElementById("version-message");
+  if (!noteEl || !messageEl) {
+    return;
+  }
+
+  const { ok, data } = await getJson("/api/jobs/version");
+  if (!ok || !data.message) {
+    noteEl.dataset.status = "unknown";
+    return;
+  }
+
+  noteEl.dataset.status = data.status;
+  messageEl.textContent = data.message;
+}
+
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
 updateSheetLayoutControls();
@@ -2943,6 +2962,7 @@ hideSubfolderPicker();
 applyGenerationMode();
 syncDerivedOutputPath();
 resumeRun();
+showVersionStatus();
 
 inputFolderEl?.addEventListener("input", () => {
   resetSingleFolderSelectionState();
