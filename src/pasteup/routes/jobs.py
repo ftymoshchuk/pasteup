@@ -74,6 +74,7 @@ from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKin
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
 from pasteup.services.image_facts import summarize_image_facts
 from pasteup.services.upscaler import BOTH_FORMATS, upscale_format_folders, upscale_images
+from pasteup.services.update_check import check_version
 from pasteup.services.video_exporter import build_preview_video
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -133,6 +134,13 @@ class _OutputOptions:
 def health_check() -> dict[str, str]:
     # "app" lets `pasteup` tell a running Pasteup from another program on its port.
     return {"status": "ok", "app": "pasteup", "version": __version__}
+
+
+@router.get("/version")
+def version_check() -> dict[str, str | None]:
+    # Asked by the page after it has loaded, never while it renders: the answer
+    # may take a few seconds to come from PyPI, or not come at all.
+    return check_version().as_dict()
 
 
 @router.post("/scan-folder", response_model=ScanResponse)
