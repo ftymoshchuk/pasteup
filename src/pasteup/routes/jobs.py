@@ -3,7 +3,7 @@ import io
 import json
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -675,6 +675,19 @@ class _UpscaleSources:
 
     loose: list[Path]
     by_format: dict[str, list[Path]]
+    # Format folders holding images that are left out because images are loose
+    # beside them: the loose ones are used, never both.
+    skipped_folders: list[str] = field(default_factory=list)
+
+    @property
+    def skipped_folders_note(self) -> str:
+        if not self.skipped_folders:
+            return ""
+        names = " and ".join(self.skipped_folders) if len(self.skipped_folders) < 3 else ", ".join(self.skipped_folders)
+        return (
+            f"Left out the images in {names}: this bundle has images loose in its folder, so only those "
+            "were upscaled. To upscale the folders' images, move the loose ones out."
+        )
 
 
 def _upscale_sources(folder_path: str) -> _UpscaleSources:
@@ -691,7 +704,13 @@ def _upscale_sources(folder_path: str) -> _UpscaleSources:
         folder = resolve_folder_path(folder_path)
         loose = list_supported_image_paths(folder)
         if loose:
-            return _UpscaleSources(loose=loose, by_format={})
+            skipped = [
+                format_folder.name
+                for folders in list_format_folders(folder).values()
+                for format_folder in folders
+                if list_supported_image_paths(format_folder)
+            ]
+            return _UpscaleSources(loose=loose, by_format={}, skipped_folders=skipped)
         return _UpscaleSources(
             loose=[],
             by_format={
@@ -760,10 +779,11 @@ def _upscale_single_folder(
         images_skipped=len(summary.unreadable),
         too_large_files=summary.too_large,
         same_name_files=summary.same_name,
+        skipped_folders_note=sources.skipped_folders_note,
         dpi=dpi,
         # Read back from the files, so the answer is what the files say.
         image_sizes=ImageSizes.from_summary(summarize_image_facts(map(Path, summary.output_files))),
-        message=summary.user_message,
+        message=" ".join(filter(None, [summary.user_message, sources.skipped_folders_note])),
     )
 
 
@@ -803,6 +823,7 @@ def _upscale_batch_result(
         images_skipped=response.images_skipped,
         too_large_files=response.too_large_files,
         same_name_files=response.same_name_files,
+        skipped_folders_note=response.skipped_folders_note,
         image_sizes=response.image_sizes,
         message=response.message,
     )

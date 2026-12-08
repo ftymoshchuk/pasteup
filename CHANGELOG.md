@@ -7,6 +7,13 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Upscaling a bundle that has images loose in its folder beside `PNG Files`
+  and `JPG Files` folders now says that the folders' images were left out and
+  only the loose ones were upscaled, on the result and for that bundle in a
+  batch. Nothing said so before. (`skipped_folders_note` on the upscale
+  responses)
+
 ## [0.5.0] - 2026-11-29
 
 ### Added

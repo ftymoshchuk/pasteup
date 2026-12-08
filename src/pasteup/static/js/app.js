@@ -1607,6 +1607,7 @@ function renderBatchFolderOutcomeSection(results, kind, scale) {
         `${folderName}: ${pluralize(result.total_images ?? 0, "image")} ${scale === 1 ? "saved" : "upscaled"}`,
         tooLargeCount > 0 ? `${tooLargeCount} too big to upscale ${scale}x` : "",
         result.images_skipped > 0 ? `${pluralize(result.images_skipped, "file")} unreadable` : "",
+        result.skipped_folders_note ? "format folders left out, as images are loose beside them" : "",
       ].filter(Boolean).join(", ");
     }
 
@@ -1740,6 +1741,7 @@ function renderUpscaleSummary(result) {
       result.images_skipped > 0 ? `Skipped ${pluralize(result.images_skipped, "file")} that couldn't be read.` : "",
       describeTooLargeToUpscale(tooLarge, result.scale),
       describeSameNameFiles(sameName, result.own_format),
+      result.skipped_folders_note || "",
     ],
     summaryRows: describeSavedSizes(result.image_sizes, result.dpi ?? null),
     sections: imageCount > 0

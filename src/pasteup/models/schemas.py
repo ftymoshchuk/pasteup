@@ -585,6 +585,13 @@ class UpscaleResponse(BaseModel):
         default_factory=list,
         description="Files left out because an image of the same name in another format gave both formats.",
     )
+    skipped_folders_note: str = Field(
+        default="",
+        description=(
+            "Blank, or a warning that the bundle's PNG and JPG format folders were left out because "
+            "images are loose beside them, and only those were upscaled."
+        ),
+    )
     dpi: int | None = Field(
         default=DEFAULT_DPI,
         description="The DPI asked for and written into each file, or null when each file kept its own.",
@@ -618,6 +625,7 @@ class BatchUpscaleResult(BaseModel):
     images_skipped: int = 0
     too_large_files: list[str] = Field(default_factory=list)
     same_name_files: list[str] = Field(default_factory=list)
+    skipped_folders_note: str = ""
     image_sizes: ImageSizes | None = None
     message: str
 

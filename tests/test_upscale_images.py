@@ -247,3 +247,71 @@ def test_many_bundles_refuses_a_folder_outside_the_parent(tmp_path: Path) -> Non
 
     assert response.status_code == 400
     assert not (parent / "---Created---").exists()
+
+
+def _bundle_with_loose_image_beside_format_folders(root: Path) -> Path:
+    source = root / "bundle"
+    (source / "PNG Files").mkdir(parents=True)
+    (source / "JPG Files").mkdir()
+    _photo(source / "preview.jpg")
+    _cutout(source / "PNG Files" / "art.png")
+    _photo(source / "JPG Files" / "art.jpg")
+    return source
+
+
+def test_format_folders_left_out_for_loose_images_are_named(tmp_path: Path) -> None:
+    """Loose images win over format folders; the folders' images are not upscaled, and it says so."""
+    source = _bundle_with_loose_image_beside_format_folders(tmp_path)
+
+    result = _upscale(source, tmp_path / "out")
+
+    assert result["total_images"] == 1
+    assert sorted(path.name for path in (tmp_path / "out").rglob("*.*")) == ["preview.jpg", "preview.png"]
+    assert "JPG Files and PNG Files" in result["skipped_folders_note"]
+    assert "loose" in result["skipped_folders_note"]
+    assert result["skipped_folders_note"] in result["message"]
+
+
+def test_an_empty_format_folder_beside_loose_images_is_not_a_warning(tmp_path: Path) -> None:
+    source = tmp_path / "bundle"
+    (source / "PNG Files").mkdir(parents=True)
+    _photo(source / "preview.jpg")
+
+    result = _upscale(source, tmp_path / "out")
+
+    assert result["skipped_folders_note"] == ""
+
+
+def test_nothing_is_left_out_when_the_images_are_all_in_format_folders(tmp_path: Path) -> None:
+    source = tmp_path / "bundle"
+    (source / "PNG Files").mkdir(parents=True)
+    _cutout(source / "PNG Files" / "art.png")
+
+    result = _upscale(source, tmp_path / "out")
+
+    assert result["total_images"] == 1
+    assert result["skipped_folders_note"] == ""
+
+
+def test_a_batch_names_the_bundle_that_left_format_folders_out(tmp_path: Path) -> None:
+    parent = tmp_path / "parent"
+    mixed = _bundle_with_loose_image_beside_format_folders(parent)
+    clean = parent / "clean"
+    clean.mkdir()
+    _photo(clean / "a.jpg")
+
+    response = client.post(
+        "/api/jobs/upscale-images-batch",
+        json={
+            "parent_folder_path": str(parent),
+            "created_output_root_path": str(tmp_path / "out"),
+            "selected_subfolders": [str(mixed), str(clean)],
+            "scale": 2,
+            "dpi": None,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    notes = {result["folder_name"]: result["skipped_folders_note"] for result in response.json()["bundle_results"]}
+    assert "PNG Files" in notes["bundle"]
+    assert notes["clean"] == ""
