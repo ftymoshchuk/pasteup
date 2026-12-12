@@ -7,6 +7,20 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Print sheets (PDF)** for junk journal kits, ephemera and other
+  printables: a PDF for US Letter and one for A4 with every image at its real
+  size, ready to print and cut out. Each prints at its pixels over the DPI
+  saved in it (300 for a file with none), or at one DPI given for every image.
+  Pages are filled to waste as little paper as possible, each row of images
+  sharing its top edge to cut along; an image too big for the paper is turned
+  to fit, or else shrunk, and the result says which. Optional dashed cut
+  lines, and a line in the margin asking buyers to print at 100%; the PDF also
+  asks print dialogs for actual size. Says when a PDF is over the 20 MB Etsy
+  takes for a file. For one bundle or many, in the background with progress.
+  (`POST /api/jobs/print-sheets`, `POST /api/jobs/print-sheets-batch` and
+  their `/runs/` forms)
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

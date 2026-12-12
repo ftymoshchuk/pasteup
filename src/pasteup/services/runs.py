@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
-RunKind = Literal["sheets", "cover", "upscale"]
+RunKind = Literal["sheets", "cover", "upscale", "print"]
 RunState = Literal["running", "done", "failed"]
 
 # Finished runs kept for the page to collect, the newest last.

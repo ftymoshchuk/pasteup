@@ -86,12 +86,20 @@ const sheetsCopyEl = document.getElementById("sheets-copy");
 const upscaleScaleEl = document.getElementById("upscale-scale");
 const upscaleSaveAsEl = document.getElementById("upscale-save-as");
 const upscaleDpiEl = document.getElementById("upscale-dpi");
+const printPaperEls = document.querySelectorAll('input[name="print-paper"]');
+const printDpiEl = document.getElementById("print-dpi");
+const printMarginEl = document.getElementById("print-margin");
+const printGapEl = document.getElementById("print-gap");
+const printUnitEl = document.getElementById("print-unit");
+const printCutLinesEl = document.getElementById("print-cut-lines");
+const printNoteEl = document.getElementById("print-note");
 const quickJobsSectionEl = document.getElementById("quick-jobs-section");
 
 const scanButton = document.getElementById("scan-button");
 const generateButton = document.getElementById("generate-button");
 const coverCollageButton = document.getElementById("cover-collage-button");
 const upscaleButton = document.getElementById("upscale-button");
+const printButton = document.getElementById("print-button");
 const outputActionsSectionEl = document.getElementById("output-actions-section");
 const outputActionsHintEl = document.getElementById("output-actions-hint");
 const scanResultEl = document.getElementById("scan-result");
@@ -255,10 +263,17 @@ function fileName(path) {
 // than spreading everything, can pick these up without also sending video keys
 // their endpoint does not accept.
 function readOutputQualitySettings() {
-  const backgroundCleanMode = backgroundCleanModeEl?.value || "off";
   return {
     page_unit: pageUnitEl?.value || "px",
     dpi: Number(dpiEl?.value) || 300,
+    ...readBackgroundCleanSettings(),
+  };
+}
+
+// Print sheets take the clean-up from step 2, but not its page size or DPI.
+function readBackgroundCleanSettings() {
+  const backgroundCleanMode = backgroundCleanModeEl?.value || "off";
+  return {
     background_clean_mode: backgroundCleanMode,
     // Hidden while cleaning is off, so only sent when it is on: a value left
     // out of range in a hidden field must not fail the request.
@@ -654,6 +669,101 @@ function buildBatchUpscalePayload() {
 }
 
 
+// Print sheets: a PDF per paper, every image at its real size.
+const PAPER_NAMES = { letter: "US Letter", a4: "A4" };
+// What Etsy takes for one file of a digital download.
+const ETSY_MAX_FILE_BYTES = 20 * 1000 * 1000;
+const PRINT_SPACING_DEFAULTS = { in: { margin: 0.25, gap: 0.125 }, mm: { margin: 6, gap: 3 } };
+
+function readPrintPapers() {
+  return [...printPaperEls].filter((el) => el.checked).map((el) => el.value);
+}
+
+// The DPI every image prints at, or null to use each file's own.
+function readPrintDpi() {
+  const typed = printDpiEl?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
+// Empty sends null, for the server's default in the unit chosen.
+function readPrintLength(field) {
+  const typed = field?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
+function readPrintSheetsOptions() {
+  return {
+    papers: readPrintPapers(),
+    dpi: readPrintDpi(),
+    unit: printUnitEl?.value === "mm" ? "mm" : "in",
+    margin: readPrintLength(printMarginEl),
+    gap: readPrintLength(printGapEl),
+    cut_lines: Boolean(printCutLinesEl?.checked),
+    print_note: Boolean(printNoteEl?.checked),
+    ...readBackgroundCleanSettings(),
+  };
+}
+
+function readPrintSheetsPayload() {
+  return {
+    folder_path: readWorkingFolderPath(),
+    output_path: outputFolderEl.value.trim(),
+    ...readPrintSheetsOptions(),
+  };
+}
+
+function buildBatchPrintSheetsPayload() {
+  return {
+    parent_folder_path: inputFolderEl.value.trim(),
+    created_output_root_path: outputFolderEl.value.trim(),
+    selected_subfolders: getSelectedBatchFolderPaths(),
+    ...readPrintSheetsOptions(),
+  };
+}
+
+function validatePrintSettings() {
+  if (readPrintPapers().length === 0) {
+    reportSettingsProblem("Choose US Letter, A4 or both.", printPaperEls[0]);
+    return false;
+  }
+
+  const dpi = readPrintDpi();
+  if (dpi !== null && (!Number.isInteger(dpi) || dpi <= 0 || dpi > 1200)) {
+    reportSettingsProblem("DPI must be a whole number from 1 to 1200, or empty to use each file's own.", printDpiEl);
+    return false;
+  }
+
+  for (const [field, name] of [[printMarginEl, "Margin"], [printGapEl, "Gap"]]) {
+    const length = readPrintLength(field);
+    if (length !== null && !(length >= 0 && length <= 100)) {
+      reportSettingsProblem(`${name} must be a number from 0 to 100, or empty for the usual.`, field);
+      return false;
+    }
+  }
+
+  return validateOutputQualitySettings();
+}
+
+// Margin and gap follow the unit: a default becomes the other unit's default,
+// anything else is converted.
+function convertPrintSpacing(fromUnit, toUnit) {
+  if (fromUnit === toUnit) {
+    return;
+  }
+  for (const [field, key] of [[printMarginEl, "margin"], [printGapEl, "gap"]]) {
+    const value = readPrintLength(field);
+    if (value === null || !Number.isFinite(value)) {
+      continue;
+    }
+    if (value === PRINT_SPACING_DEFAULTS[fromUnit][key]) {
+      field.value = String(PRINT_SPACING_DEFAULTS[toUnit][key]);
+    } else {
+      const converted = toUnit === "mm" ? value * 25.4 : value / 25.4;
+      field.value = String(Number(converted.toFixed(toUnit === "mm" ? 1 : 3)));
+    }
+  }
+}
+
 function splitFolderPath(folderPath) {
   if (typeof folderPath !== "string") {
     return null;
@@ -966,6 +1076,14 @@ function getUpscaleButtonLabel() {
   return bundles ? `Upscale ${bundles}` : "Upscale images";
 }
 
+function getPrintButtonLabel() {
+  const { selectedCount } = getBatchGenerationSelectionDetails();
+  if (generationState.mode === "batch" && selectedCount > 0) {
+    return `Make PDFs for ${pluralize(selectedCount, "bundle")}`;
+  }
+  return "Make print PDFs";
+}
+
 function getGenerationStatusMessage() {
   if (generationState.mode !== "batch") {
     return getSelectedGenerationModeConfig().statusMessage;
@@ -1036,6 +1154,9 @@ function updateOutputActionState() {
   generateButton.textContent = getGenerationButtonLabel();
   coverCollageButton.textContent = getCoverCollageButtonLabel();
   upscaleButton.textContent = getUpscaleButtonLabel();
+  if (printButton) {
+    printButton.textContent = getPrintButtonLabel();
+  }
   generateButton.disabled = !generationReady || generationState.busy;
   coverCollageButton.disabled = !coverCollageReady || generationState.busy;
   if (coverShuffleButton) {
@@ -1045,6 +1166,13 @@ function updateOutputActionState() {
     coverPreviewEl.hidden = true;
   }
   upscaleButton.disabled = !upscaleReady || generationState.busy;
+  // Like a cover, print sheets take every image as it is.
+  const printReady = coverCollageReady;
+  if (printButton) {
+    printButton.disabled = !printReady || generationState.busy;
+    printButton.classList.toggle("primary-button", printReady);
+    printButton.classList.toggle("secondary-button", !printReady);
+  }
   [scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {
     if (button) {
       button.disabled = generationState.busy;
@@ -1599,6 +1727,11 @@ function renderBatchFolderOutcomeSection(results, kind, scale) {
       return `${folderName}: ${outputFiles.length > 0 ? outputFiles.map(fileName).join(", ") : "cover made"}`;
     }
 
+    if (kind === "print") {
+      const pdfs = Array.isArray(result.pdfs) ? result.pdfs : [];
+      return `${folderName}: ${pdfs.map((pdf) => `${pdf.paper_name}, ${pluralize(pdf.pages, "page")}`).join("; ") || "no PDFs made"}`;
+    }
+
     if (kind === "upscale") {
       // An image missing from the upscaled set is worth a mention; one left
       // out for its name is not, as its twin gave both formats.
@@ -1630,13 +1763,14 @@ function renderBatchSummary(result, kind) {
   const bundleResults = Array.isArray(result.bundle_results) ? result.bundle_results : [];
   const isCover = kind === "cover";
   const isUpscale = kind === "upscale";
+  const isPrint = kind === "print";
   // A bundle counts as done when something was made for it.
-  const doneResults = bundleResults.filter((bundleResult) => (isUpscale
+  const doneResults = bundleResults.filter((bundleResult) => (isUpscale || isPrint
     ? bundleResult?.success && (bundleResult.total_images ?? 0) > 0
     : bundleResult?.success && (isCover || (bundleResult.pages_generated ?? 0) > 0)));
   const doneCount = doneResults.length;
   const totalCount = result.processed_folders ?? bundleResults.length;
-  const outputName = { cover: "covers", upscale: result.scale === 1 ? "images" : "upscaled images" }[kind] || "preview sheets";
+  const outputName = { cover: "covers", upscale: result.scale === 1 ? "images" : "upscaled images", print: "print sheets" }[kind] || "preview sheets";
   // The box may be unticked by now: a reload resets it while a batch runs on.
   const requestedPreviewVideo = kind === "sheets"
     && (Boolean(createPreviewVideoEl?.checked) || bundleResults.some((bundleResult) => bundleResult.video_created));
@@ -1647,6 +1781,13 @@ function renderBatchSummary(result, kind) {
     summaryRows = [
       { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
       { label: "Cover files", value: pluralize(doneResults.flatMap((bundleResult) => bundleResult.output_files ?? []).length, "file") },
+    ];
+  } else if (isPrint) {
+    const pdfs = doneResults.flatMap((bundleResult) => bundleResult.pdfs ?? []);
+    summaryRows = [
+      { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
+      { label: "PDFs", value: pluralize(pdfs.length, "PDF") },
+      { label: "Images used", value: pluralize(sum("total_images"), "image") },
     ];
   } else if (isUpscale) {
     summaryRows = [
@@ -1673,10 +1814,15 @@ function renderBatchSummary(result, kind) {
     message = `Made ${outputName} for ${doneCount} of ${pluralize(totalCount, "bundle")}.`;
   }
 
+  const bigPdfs = isPrint
+    ? doneResults.flatMap((bundleResult) => (bundleResult.pdfs ?? []).map((pdf) => ({ ...pdf, folder: bundleResult.folder_name })))
+      .filter((pdf) => pdf.file_size > ETSY_MAX_FILE_BYTES)
+    : [];
   renderResultCard(generationResultEl, {
     tone: doneCount > 0 && doneCount === totalCount ? "success" : "warning",
     badgeLabel,
     message,
+    notes: bigPdfs.map((pdf) => `${pdf.folder}: ${describeTooBigForEtsy(pdf)}`),
     summaryRows,
     sections: [
       renderBatchFolderOutcomeSection(bundleResults, kind, result.scale),
@@ -1753,9 +1899,84 @@ function renderUpscaleSummary(result) {
   });
 }
 
+function formatFileSize(bytes) {
+  if (bytes >= 1000 * 1000) {
+    return `${(bytes / (1000 * 1000)).toFixed(1)}${NBSP}MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1000))}${NBSP}KB`;
+}
+
+function describeTooBigForEtsy(pdf) {
+  return `${fileName(pdf.file)} is ${formatFileSize(pdf.file_size)}, more than the 20${NBSP}MB Etsy takes for a file. Split the bundle, or choose a lower DPI.`;
+}
+
+function describeNamedImages(names, onPaper, what) {
+  if (names.length === 0) {
+    return "";
+  }
+  return names.length === 1
+    ? `On ${onPaper}, ${names[0]} ${what.one}.`
+    : `On ${onPaper}, ${names.length} images ${what.many}: ${names.join(", ")}.`;
+}
+
+// One note for the papers an image was turned or shrunk on alike, rather than one each.
+function describeFitChanges(pdfs, field, what) {
+  const papersByNames = new Map();
+  for (const pdf of pdfs) {
+    const names = pdf[field] ?? [];
+    if (names.length > 0) {
+      const key = JSON.stringify(names);
+      papersByNames.set(key, [...(papersByNames.get(key) ?? []), pdf.paper_name]);
+    }
+  }
+  return [...papersByNames].map(([key, papers]) => describeNamedImages(JSON.parse(key), papers.join(" and "), what));
+}
+
+function renderPrintSummary(result) {
+  const pdfs = Array.isArray(result.pdfs) ? result.pdfs : [];
+  const imageCount = result.total_images ?? 0;
+  const noDpi = Array.isArray(result.no_dpi_files) ? result.no_dpi_files : [];
+  const notes = [
+    result.images_skipped > 0 ? `Skipped ${pluralize(result.images_skipped, "file")} that couldn't be read.` : "",
+    ...describeFitChanges(pdfs, "turned_files", {
+      one: "didn't fit the page upright, so it was turned a quarter turn",
+      many: "didn't fit the page upright, so they were turned a quarter turn",
+    }),
+    ...describeFitChanges(pdfs, "shrunk_files", {
+      one: "didn't fit the page either way, so it was shrunk to fit",
+      many: "didn't fit the page either way, so they were shrunk to fit",
+    }),
+    noDpi.length === 1 ? `${noDpi[0]} carries no DPI, so it was printed at 300 DPI.` : "",
+    noDpi.length > 1 ? `${noDpi.length} images carry no DPI, so they were printed at 300 DPI: ${noDpi.join(", ")}.` : "",
+    ...pdfs.filter((pdf) => pdf.file_size > ETSY_MAX_FILE_BYTES).map(describeTooBigForEtsy),
+    result.backgrounds_cleaned > 0 ? `Cleaned the background on ${pluralize(result.backgrounds_cleaned, "image")}.` : "",
+  ];
+
+  renderResultCard(generationResultEl, {
+    tone: pdfs.length > 0 ? "success" : "warning",
+    badgeLabel: pdfs.length > 0 ? "Done" : "Nothing made",
+    message: pdfs.length > 0
+      ? `Made ${pluralize(pdfs.length, "print-ready PDF")} of ${pluralize(imageCount, "image")}, each at its real size.`
+      : result.message || "No print sheets were made.",
+    notes,
+    summaryRows: pdfs.length > 0
+      ? [{ label: "Printed at", value: result.dpi ? `${result.dpi} DPI, every image` : "Each image's own DPI" }]
+      : [],
+    sections: [
+      renderListSection("Files", pdfs.map((pdf) => `${fileName(pdf.file)}: ${pdf.paper_name}, ${pluralize(pdf.pages, "page")}, ${formatFileSize(pdf.file_size)}`)),
+      pdfs.length > 0 ? renderPathSection("Saved in", result.output_path || "", "Copy the folder path", { folder: true }) : "",
+    ],
+  });
+}
+
 function renderGenerationSummary(result, kind = "sheets") {
   if (Array.isArray(result.bundle_results)) {
     renderBatchSummary(result, kind);
+    return;
+  }
+
+  if (kind === "print") {
+    renderPrintSummary(result);
     return;
   }
 
@@ -2696,6 +2917,44 @@ upscaleButton?.addEventListener("click", async () => {
   await runExclusive(runUpscale);
 });
 
+async function runPrintSheets() {
+  const papers = readPrintPapers().map((paper) => PAPER_NAMES[paper]).join(" and ");
+
+  if (generationState.mode !== "batch") {
+    renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers}…`);
+    revealResult(generationResultEl);
+
+    // Every image is read and embedded, so even one bundle shows how far it has got.
+    await startRun("/api/jobs/runs/print-sheets", readPrintSheetsPayload());
+    return;
+  }
+
+  const payload = buildBatchPrintSheetsPayload();
+  if (payload.selected_subfolders.length === 0 || !hasValidatedBatchSelection()) {
+    renderPendingResult(generationResultEl, "Check bundles", "Check the picked bundles before making print sheets.");
+    return;
+  }
+
+  renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
+  revealResult(generationResultEl);
+
+  await startRun("/api/jobs/runs/print-sheets-batch", payload);
+}
+
+let printUnit = printUnitEl?.value || "in";
+printUnitEl?.addEventListener("change", () => {
+  convertPrintSpacing(printUnit, printUnitEl.value);
+  printUnit = printUnitEl.value;
+});
+
+printButton?.addEventListener("click", async () => {
+  if (printButton.disabled || !validatePrintSettings()) {
+    return;
+  }
+
+  await runExclusive(runPrintSheets);
+});
+
 generateButton?.addEventListener("click", async () => {
   if (generateButton.disabled) {
     return;
@@ -2849,10 +3108,18 @@ function describeRunHeadline(status) {
   // Same-size runs say "Saving images" as their step.
   const saving = status.kind === "upscale" && status.step === "Saving images";
   if (!status.batch) {
+    if (status.kind === "print") {
+      return `Making print sheets for ${status.bundle_name}…`;
+    }
     return `${saving ? "Saving" : "Upscaling"} the images in ${status.bundle_name}…`;
   }
 
-  const doing = { sheets: "Making sheets for", cover: "Making a cover for", upscale: saving ? "Saving images for" : "Upscaling" }[status.kind] || "Working on";
+  const doing = {
+    sheets: "Making sheets for",
+    cover: "Making a cover for",
+    upscale: saving ? "Saving images for" : "Upscaling",
+    print: "Making print sheets for",
+  }[status.kind] || "Working on";
   return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;
 }
 

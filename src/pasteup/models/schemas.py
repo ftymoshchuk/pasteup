@@ -51,26 +51,9 @@ def _validate_video_filename(value: str) -> str:
     return name
 
 
-class OutputQualityOptions(BaseModel):
-    """Print-resolution and background-cleaning options.
+class BackgroundCleanOptions(BaseModel):
+    """Background cleaning, for every request that places images on a page."""
 
-    Shared by every request that produces a page, so the four builders cannot
-    drift into supporting different subsets of the same feature.
-    """
-
-    dpi: int = Field(
-        default=DEFAULT_DPI,
-        gt=0,
-        le=1200,
-        description=(
-            "Resolution stamped into exported files. Without it a 3000x4000 page "
-            "reads as 41.7x55.6in at the 72 DPI default rather than 10x13.3in."
-        ),
-    )
-    page_unit: Literal["px", "in", "mm"] = Field(
-        default="px",
-        description="Unit for page_width/page_height. Converted to pixels at dpi.",
-    )
     background_clean_mode: BackgroundCleanMode = Field(
         default=BackgroundCleanMode.OFF,
         description=(
@@ -97,6 +80,28 @@ class OutputQualityOptions(BaseModel):
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+
+class OutputQualityOptions(BackgroundCleanOptions):
+    """Print-resolution and background-cleaning options.
+
+    Shared by every request that produces a page, so the four builders cannot
+    drift into supporting different subsets of the same feature.
+    """
+
+    dpi: int = Field(
+        default=DEFAULT_DPI,
+        gt=0,
+        le=1200,
+        description=(
+            "Resolution stamped into exported files. Without it a 3000x4000 page "
+            "reads as 41.7x55.6in at the 72 DPI default rather than 10x13.3in."
+        ),
+    )
+    page_unit: Literal["px", "in", "mm"] = Field(
+        default="px",
+        description="Unit for page_width/page_height. Converted to pixels at dpi.",
+    )
 
 
 class JobStatus(BaseModel):
@@ -647,6 +652,135 @@ class BatchUpscaleResponse(BaseModel):
     message: str
 
 
+PaperSize = Literal["letter", "a4"]
+
+# Margin and gap when none is given, in the unit asked for.
+PRINT_MARGIN = {"in": 0.25, "mm": 6.0}
+PRINT_GAP = {"in": 0.125, "mm": 3.0}
+
+
+class PrintSheetsOptions(BackgroundCleanOptions):
+    """Printable PDFs of a bundle's images at their real size; shared by both print-sheet requests."""
+
+    papers: list[PaperSize] = Field(
+        default_factory=lambda: ["letter", "a4"],
+        min_length=1,
+        description="The paper sizes to make a PDF for: 'letter' (8.5 x 11 in) and 'a4' (210 x 297 mm).",
+    )
+    dpi: int | None = Field(
+        default=None,
+        gt=0,
+        le=1200,
+        description=(
+            "Print every image at this DPI: a 900 px wide image at 300 DPI prints 3 in wide. "
+            "Null prints each at the DPI saved in it, and at 300 when it carries none."
+        ),
+    )
+    unit: Literal["in", "mm"] = Field(default="in", description="The unit of margin and gap.")
+    margin: float | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="Blank round each page's edge, which home printers can't print to. Null: 0.25 in, or 6 mm.",
+    )
+    gap: float | None = Field(
+        default=None, ge=0, le=100, description="Space between images, to cut along. Null: 0.125 in, or 3 mm."
+    )
+    cut_lines: bool = Field(default=False, description="Draw a thin dashed line round each image, to cut along.")
+    print_note: bool = Field(
+        default=True,
+        description="Say in each page's bottom margin to print at 100%, not fit to page, so nothing prints smaller.",
+    )
+
+    @field_validator("papers")
+    @classmethod
+    def without_repeats(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+    def margin_points(self) -> float:
+        return _points(self.margin if self.margin is not None else PRINT_MARGIN[self.unit], self.unit)
+
+    def gap_points(self) -> float:
+        return _points(self.gap if self.gap is not None else PRINT_GAP[self.unit], self.unit)
+
+
+def _points(value: float, unit: str) -> float:
+    return value * 72 if unit == "in" else value / 25.4 * 72
+
+
+class PrintSheetsRequest(PrintSheetsOptions):
+    folder_path: str
+    output_path: str = Field(description="The folder the PDFs are saved in.")
+
+
+class PrintSheetsFile(BaseModel):
+    paper: PaperSize
+    paper_name: str = Field(description="'US Letter' or 'A4'.")
+    file: str
+    pages: int
+    file_size: int = Field(description="In bytes. Etsy takes files of up to 20 MB.")
+    turned_files: list[str] = Field(
+        default_factory=list, description="Images too big for this paper upright, so turned a quarter turn to fit."
+    )
+    shrunk_files: list[str] = Field(
+        default_factory=list, description="Images too big for this paper either way, so shrunk to fit."
+    )
+
+
+class PrintSheetsResponse(BaseModel):
+    success: bool
+    total_images: int = Field(description="Images placed, on every paper.")
+    output_path: str
+    output_files: list[str] = Field(description="The PDFs, one per paper.")
+    pdfs: list[PrintSheetsFile] = Field(default_factory=list)
+    images_skipped: int = Field(default=0, description="Files that could not be read as images.")
+    skipped_files: list[str] = Field(default_factory=list)
+    no_dpi_files: list[str] = Field(
+        default_factory=list,
+        description="Images that carry no DPI, so printed at 300. Only when each image's own DPI is used.",
+    )
+    dpi: int | None = Field(default=None, description="The DPI asked for, or null for each image's own.")
+    backgrounds_cleaned: int = 0
+    message: str
+
+
+class BatchPrintSheetsRequest(PrintSheetsOptions):
+    parent_folder_path: str
+    created_output_root_path: str = Field(
+        validation_alias=AliasChoices("created_output_root_path", "output_root_path"),
+    )
+    selected_subfolders: list[str] = Field(
+        validation_alias=AliasChoices("selected_subfolders", "selected_subfolder_paths"),
+    )
+
+    @field_validator("selected_subfolders", mode="before")
+    @classmethod
+    def normalize_selected_subfolders(cls, value: object) -> list[str] | None:
+        return _normalize_optional_string_list(value, field_name="selected_subfolders")
+
+
+class BatchPrintSheetsResult(BaseModel):
+    folder_name: str
+    success: bool
+    total_images: int
+    output_path: str
+    output_files: list[str] = Field(default_factory=list)
+    pdfs: list[PrintSheetsFile] = Field(default_factory=list)
+    images_skipped: int = 0
+    message: str
+
+
+class BatchPrintSheetsResponse(BaseModel):
+    success: bool
+    processed_folders: int
+    generated_folders: int
+    total_detected_folders: int
+    selected_folders: int
+    bundle_results: list[BatchPrintSheetsResult]
+    created_output_root_path: str
+    message: str
+
+
 class BatchGenerationRequest(OutputQualityOptions):
     parent_folder_path: str
     created_output_root_path: str
@@ -764,7 +898,7 @@ class RunStatus(BaseModel):
     """
 
     run_id: str
-    kind: Literal["sheets", "cover", "upscale"]
+    kind: Literal["sheets", "cover", "upscale", "print"]
     # False for a single bundle, whose progress is its images.
     batch: bool
     status: Literal["running", "done", "failed"]

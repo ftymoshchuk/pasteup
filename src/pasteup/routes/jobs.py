@@ -19,6 +19,9 @@ from pasteup.models.schemas import (
     BatchCoverCollageResult,
     BatchGenerationRequest,
     BatchGenerationResponse,
+    BatchPrintSheetsRequest,
+    BatchPrintSheetsResponse,
+    BatchPrintSheetsResult,
     BatchUpscaleRequest,
     BatchUpscaleResponse,
     BatchUpscaleResult,
@@ -37,6 +40,10 @@ from pasteup.models.schemas import (
     OpenFolderResponse,
     PickFolderRequest,
     PickFolderResponse,
+    PrintSheetsFile,
+    PrintSheetsOptions,
+    PrintSheetsRequest,
+    PrintSheetsResponse,
     RunStatus,
     ScanRequest,
     ScanResponse,
@@ -70,6 +77,7 @@ from pasteup.services.folder_scanner import (
     scan_folder,
 )
 from pasteup.services.grid_composer import compose_image_grids
+from pasteup.services.print_sheets import make_print_sheets
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
 from pasteup.services.image_facts import summarize_image_facts
@@ -374,6 +382,20 @@ def upscale_images_batch_job(payload: BatchUpscaleRequest) -> BatchUpscaleRespon
     return _upscale_bundles(payload, _plan_batch(payload))
 
 
+@router.post("/print-sheets", response_model=PrintSheetsResponse)
+def print_sheets_job(payload: PrintSheetsRequest) -> PrintSheetsResponse:
+    """A printable PDF per paper size of one bundle's images, each at its real size."""
+    try:
+        return _print_sheets_for_folder(payload, folder_path=payload.folder_path, output_path=payload.output_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/print-sheets-batch", response_model=BatchPrintSheetsResponse)
+def print_sheets_batch_job(payload: BatchPrintSheetsRequest) -> BatchPrintSheetsResponse:
+    return _print_sheets_for_bundles(payload, _plan_batch(payload))
+
+
 # The same jobs, started in the background so the page can show progress (see
 # services/runs.py). Each takes the request its counterpart above takes and
 # checks it the same way before starting, so a bad request is still a 400.
@@ -396,6 +418,33 @@ def start_covers_for_bundles(payload: BatchCoverCollageGenerationRequest) -> Run
 def start_upscaling_bundles(payload: BatchUpscaleRequest) -> RunStatus:
     plan = _plan_batch(payload)
     return _start_run("upscale", plan, lambda progress: _upscale_bundles(payload, plan, progress))
+
+
+@router.post("/runs/print-sheets", status_code=202, response_model=RunStatus)
+def start_print_sheets(payload: PrintSheetsRequest) -> RunStatus:
+    """One bundle: every image is read, sized and embedded, so progress counts them."""
+    # Checked before starting, so a folder that won't do is still a 400.
+    try:
+        _print_sheet_images(payload.folder_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def work(progress: Progress) -> PrintSheetsResponse:
+        progress.bundle(1, resolve_folder_path(payload.folder_path).name)
+        try:
+            return _print_sheets_for_folder(
+                payload, folder_path=payload.folder_path, output_path=payload.output_path, progress=progress
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _start_run("print", None, work)
+
+
+@router.post("/runs/print-sheets-batch", status_code=202, response_model=RunStatus)
+def start_print_sheets_for_bundles(payload: BatchPrintSheetsRequest) -> RunStatus:
+    plan = _plan_batch(payload)
+    return _start_run("print", plan, lambda progress: _print_sheets_for_bundles(payload, plan, progress))
 
 
 @router.post("/runs/upscale-images", status_code=202, response_model=RunStatus)
@@ -463,7 +512,7 @@ class _BatchPlan:
 
 
 def _plan_batch(
-    payload: BatchGenerationRequest | BatchCoverCollageGenerationRequest | BatchUpscaleRequest,
+    payload: BatchGenerationRequest | BatchCoverCollageGenerationRequest | BatchUpscaleRequest | BatchPrintSheetsRequest,
 ) -> _BatchPlan:
     """Raises HTTPException (400) for a parent that isn't a folder, or a pick
     that isn't one of its bundles. No pick at all means every bundle."""
@@ -506,7 +555,12 @@ def _start_run(kind: RunKind, plan: _BatchPlan | None, work: Callable[[Progress]
     return RunStatus(**run.snapshot())
 
 
-_RUN_OUTPUTS: dict[str, str] = {"sheets": "preview sheets", "cover": "covers", "upscale": "upscaled images"}
+_RUN_OUTPUTS: dict[str, str] = {
+    "sheets": "preview sheets",
+    "cover": "covers",
+    "upscale": "upscaled images",
+    "print": "print sheets",
+}
 
 
 def _make_covers_for_bundles(
@@ -633,6 +687,134 @@ def _make_sheets_for_bundles(
             f"Detected {total_detected_folders} eligible folder(s) under the parent. "
             f"Processed {selected_folders} selected folder(s). "
             f"Generated collage pages for {generated_folders} folder(s)."
+        ),
+    )
+
+
+def _print_sheet_images(folder_path: str) -> list[str]:
+    """The images a bundle's print sheets show: those the folder check counts.
+
+    Raises ValueError, with a message for the user, when there are none.
+    """
+    try:
+        scan_result = scan_folder(folder_path)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid folder path.") from exc
+    except OSError as exc:
+        raise ValueError(f"Unable to access folder: {exc}") from exc
+    if not scan_result["valid"]:
+        raise ValueError(str(scan_result["message"]))
+    return [str(path) for path in find_bundle_images(resolve_folder_path(folder_path)).paths]
+
+
+def _print_sheets_for_folder(
+    payload: PrintSheetsOptions,
+    *,
+    folder_path: str,
+    output_path: str,
+    progress: Progress = NO_PROGRESS,
+) -> PrintSheetsResponse:
+    """Raises ValueError, with a message for the user, when the folder has no
+    images, the margin leaves no room or the PDFs can't be saved."""
+    image_paths = _print_sheet_images(folder_path)
+    options = _OutputOptions.from_payload(payload)
+    try:
+        summary = make_print_sheets(
+            image_paths,
+            output_path,
+            papers=payload.papers,
+            margin=payload.margin_points(),
+            gap=payload.gap_points(),
+            dpi=payload.dpi,
+            cut_lines=payload.cut_lines,
+            print_note=payload.print_note,
+            title=title_from_folder_name(resolve_folder_path(folder_path).name),
+            producer=f"Pasteup {__version__}",
+            background_clean_mode=options.background_clean_mode,
+            background_tolerance=options.background_tolerance,
+            background_feather=options.background_feather,
+            report=lambda done, total: progress.step("Placing images", done, total),
+        )
+    except OSError as exc:
+        raise ValueError(f"Couldn't save the PDFs: {exc}") from exc
+
+    pdfs = [
+        PrintSheetsFile(
+            paper=sheet.paper.key,
+            paper_name=sheet.paper.name,
+            file=sheet.path,
+            pages=sheet.pages,
+            file_size=sheet.file_size,
+            turned_files=sheet.turned_files,
+            shrunk_files=sheet.shrunk_files,
+        )
+        for sheet in summary.files
+    ]
+    return PrintSheetsResponse(
+        success=bool(pdfs),
+        total_images=summary.images_placed,
+        output_path=str(Path(output_path).expanduser()),
+        output_files=[pdf.file for pdf in pdfs],
+        pdfs=pdfs,
+        images_skipped=len(summary.skipped_files),
+        skipped_files=summary.skipped_files,
+        no_dpi_files=summary.no_dpi_files if payload.dpi is None else [],
+        dpi=payload.dpi,
+        backgrounds_cleaned=summary.backgrounds_cleaned,
+        message=summary.user_message,
+    )
+
+
+def _print_sheets_for_bundles(
+    payload: BatchPrintSheetsRequest,
+    plan: _BatchPlan,
+    progress: Progress = NO_PROGRESS,
+) -> BatchPrintSheetsResponse:
+    bundle_results: list[BatchPrintSheetsResult] = []
+    for number, bundle_folder in enumerate(plan.bundles, start=1):
+        progress.bundle(number, bundle_folder.name)
+        bundle_output = _build_batch_bundle_output_path(created_root=plan.created_root, bundle_folder=bundle_folder)
+        try:
+            response = _print_sheets_for_folder(
+                payload, folder_path=str(bundle_folder), output_path=str(bundle_output), progress=progress
+            )
+        except ValueError as exc:
+            bundle_results.append(
+                BatchPrintSheetsResult(
+                    folder_name=bundle_folder.name,
+                    success=False,
+                    total_images=0,
+                    output_path=str(bundle_output),
+                    message=str(exc),
+                )
+            )
+            continue
+        bundle_results.append(
+            BatchPrintSheetsResult(
+                folder_name=bundle_folder.name,
+                success=response.success,
+                total_images=response.total_images,
+                output_path=response.output_path,
+                output_files=response.output_files,
+                pdfs=response.pdfs,
+                images_skipped=response.images_skipped,
+                message=response.message,
+            )
+        )
+    generated_folders = sum(1 for result in bundle_results if result.success)
+
+    return BatchPrintSheetsResponse(
+        success=True,
+        processed_folders=len(plan.bundles),
+        generated_folders=generated_folders,
+        total_detected_folders=len(plan.detected_bundles),
+        selected_folders=len(plan.bundles),
+        bundle_results=bundle_results,
+        created_output_root_path=str(plan.created_root),
+        message=(
+            f"Detected {len(plan.detected_bundles)} eligible folder(s) under the parent. "
+            f"Processed {len(plan.bundles)} selected folder(s). "
+            f"Made print sheets for {generated_folders} folder(s)."
         ),
     )
 

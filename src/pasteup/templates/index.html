@@ -426,6 +426,79 @@
               <button id="cover-collage-button" class="secondary-button" type="button" disabled>Make cover</button>
             </div>
           </article>
+
+          <article class="output-tile" aria-labelledby="print-title">
+            <div class="output-tile__head">
+              <svg class="doodle" viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M14.2 17.6c-.2-3.6-.1-7.2.2-10.8 6.6-.3 13.1-.2 19.6.2.2 3.5.3 7 .1 10.5" />
+                <path class="doodle__fill" d="M7.4 17.4c11-.5 22.1-.4 33.2.2.5 5.6.6 11.2.2 16.8-11 .5-22.1.4-33.1-.2-.6-5.6-.7-11.2-.3-16.8z" />
+                <path d="M14.4 28.6c6.5-.3 13-.2 19.5.2-.2 4.4-.2 8.8.1 13.2-6.6.3-13.1.2-19.6-.2.2-4.4.2-8.8 0-13.2z" />
+                <path d="M18.6 33.8c3.6-.1 7.2 0 10.8.2M18.4 37.6c3.7 0 7.4.1 11 .3" />
+                <circle class="doodle__accent" cx="35.2" cy="22.4" r="1.8" />
+              </svg>
+              <div>
+                <h3 id="print-title" class="subhead">Print sheets (PDF)</h3>
+                <p>Every image at its real size, ready to print and cut out: junk journal ephemera, tags and cards.</p>
+              </div>
+            </div>
+
+            <fieldset class="checklist-fieldset paper-choice" aria-describedby="print-paper-help">
+              <legend class="field-label">Paper</legend>
+              <div class="paper-choice__options">
+                <label class="check">
+                  <input id="print-paper-letter" type="checkbox" name="print-paper" value="letter" checked />
+                  <span>US Letter</span>
+                </label>
+                <label class="check">
+                  <input id="print-paper-a4" type="checkbox" name="print-paper" value="a4" checked />
+                  <span>A4</span>
+                </label>
+              </div>
+            </fieldset>
+            <p id="print-paper-help" class="field-help">A PDF for each. An image too big for the paper is turned to fit, or else shrunk.</p>
+
+            <div class="field">
+              <label class="field-label" for="print-dpi">DPI</label>
+              <input id="print-dpi" type="number" min="1" max="1200" step="1" inputmode="numeric" placeholder="Each file's own" aria-describedby="print-dpi-help" />
+              <p id="print-dpi-help" class="field-help">Sets how big each image prints: 900 pixels wide at 300 DPI is 3 inches. Leave it empty to use the DPI saved in each file, or 300 for a file with none.</p>
+            </div>
+
+            <details class="disclosure">
+              <summary>Spacing and cut lines</summary>
+              <div class="disclosure__body">
+                <div class="field-grid">
+                  <div class="field">
+                    <label class="field-label" for="print-margin">Margin</label>
+                    <input id="print-margin" type="number" value="0.25" min="0" step="any" inputmode="decimal" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="print-gap">Gap</label>
+                    <input id="print-gap" type="number" value="0.125" min="0" step="any" inputmode="decimal" />
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="print-unit">Units</label>
+                    <select id="print-unit">
+                      <option value="in" selected>inches</option>
+                      <option value="mm">mm</option>
+                    </select>
+                  </div>
+                </div>
+                <p class="field-help">Home printers can't print right to the edge, so keep some margin. The gap is room to cut between images.</p>
+                <label class="check">
+                  <input id="print-cut-lines" type="checkbox" />
+                  <span>Draw cut lines round each image</span>
+                </label>
+              </div>
+            </details>
+
+            <label class="check">
+              <input id="print-note" type="checkbox" checked aria-describedby="print-note-help" />
+              <span>Remind buyers to print at 100%</span>
+            </label>
+            <p id="print-note-help" class="field-help">A small line in each page's margin. Printing with “fit to page” would make every image smaller than it should be.</p>
+
+            <button id="print-button" class="secondary-button" type="button" disabled>Make print PDFs</button>
+          </article>
         </div>
       </section>
 
