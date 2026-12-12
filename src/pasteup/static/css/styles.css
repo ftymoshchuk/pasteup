@@ -807,6 +807,11 @@ select:disabled {
   min-width: 0;
 }
 
+.field--watermark {
+  margin-top: 1rem;
+  max-width: 26rem;
+}
+
 /* Print sheets' paper sizes sit side by side. */
 .paper-choice__options {
   display: flex;

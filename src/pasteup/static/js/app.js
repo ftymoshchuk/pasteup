@@ -73,6 +73,7 @@ const coverShuffleButton = document.getElementById("cover-shuffle-button");
 const coverCollageIncludeListEl = document.getElementById("cover-collage-include-list");
 const pageUnitEl = document.getElementById("page-unit");
 const dpiEl = document.getElementById("dpi");
+const watermarkEl = document.getElementById("watermark");
 const backgroundCleanModeEl = document.getElementById("background-clean-mode");
 const backgroundToleranceEl = document.getElementById("background-tolerance");
 const backgroundFeatherEl = document.getElementById("background-feather");
@@ -266,8 +267,31 @@ function readOutputQualitySettings() {
   return {
     page_unit: pageUnitEl?.value || "px",
     dpi: Number(dpiEl?.value) || 300,
+    watermark: watermarkEl?.value.trim() ?? "",
     ...readBackgroundCleanSettings(),
   };
+}
+
+// The watermark is usually the shop's name, so it is kept for next time.
+const WATERMARK_STORAGE_KEY = "pasteup:watermark";
+
+function restoreWatermark() {
+  try {
+    const saved = localStorage.getItem(WATERMARK_STORAGE_KEY);
+    if (watermarkEl && saved && !watermarkEl.value) {
+      watermarkEl.value = saved;
+    }
+  } catch {
+    // Storage turned off: the field starts empty.
+  }
+}
+
+function rememberWatermark() {
+  try {
+    localStorage.setItem(WATERMARK_STORAGE_KEY, watermarkEl?.value.trim() ?? "");
+  } catch {
+    // Without storage, it is typed again next time.
+  }
 }
 
 // Print sheets take the clean-up from step 2, but not its page size or DPI.
@@ -2838,6 +2862,12 @@ coverTitleOnEl?.addEventListener("change", () => {
   field?.addEventListener("change", () => scheduleCoverPreview());
 });
 coverShuffleButton?.addEventListener("click", () => scheduleCoverPreview({ shuffle: true }));
+restoreWatermark();
+// The cover preview shows the mark as the cover will have it.
+watermarkEl?.addEventListener("input", () => {
+  rememberWatermark();
+  scheduleCoverPreview();
+});
 updateCoverTitleControls();
 loadCoverFonts();
 

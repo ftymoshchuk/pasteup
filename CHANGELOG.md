@@ -20,6 +20,12 @@ All notable changes to Pasteup are recorded here. The format follows
   takes for a file. For one bundle or many, in the background with progress.
   (`POST /api/jobs/print-sheets`, `POST /api/jobs/print-sheets-batch` and
   their `/runs/` forms)
+- **Watermark** in step 2: your shop's name, or any short text, in the bottom
+  right corner of every preview sheet and cover, and on the cover preview, so
+  listing images are marked as yours. Remembered for next time; print sheets
+  are never marked. The app Pasteup grew out of stamped one shop's name on
+  its grid pages; this is the seller's own. (`watermark` on the sheet and
+  cover requests)
 
 ## [0.6.0] - 2026-12-08
 

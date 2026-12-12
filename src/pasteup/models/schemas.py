@@ -102,6 +102,19 @@ class OutputQualityOptions(BackgroundCleanOptions):
         default="px",
         description="Unit for page_width/page_height. Converted to pixels at dpi.",
     )
+    watermark: str = Field(
+        default="",
+        max_length=100,
+        description=(
+            "Text put in the bottom right corner of every sheet and cover, such as a shop's name, "
+            "to mark them as the seller's. Empty for none. Print sheets are never marked."
+        ),
+    )
+
+    @field_validator("watermark", mode="before")
+    @classmethod
+    def strip_watermark(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class JobStatus(BaseModel):

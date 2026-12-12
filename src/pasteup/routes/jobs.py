@@ -65,7 +65,9 @@ from pasteup.services.folder_picker import pick_folder
 from mullion import (
     DEFAULT_DPI,
     PageGeometry,
+    WatermarkStyle,
     resolve_page_geometry,
+    watermark,
 )
 from pasteup.services.folder_scanner import (
     find_bundle_images,
@@ -92,6 +94,20 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 # it, a typo or a unit mix-up asks for tens of gigabytes and kills the process.
 MAX_PAGE_MEGAPIXELS = 100
 
+# The seller's mark on sheets and covers. Dark type over a pale halo reads on a
+# white sheet and on a busy cover alike; sized against the page's shorter side,
+# so a small cover preview shows it as the saved cover will.
+WATERMARK_STYLE = WatermarkStyle(
+    type_scale=0.03,
+    min_type_px=12,
+    max_type_px=240,
+    margin_scale=0.025,
+    color=(45, 45, 45),
+    opacity=150,
+    shadow_color=(255, 255, 255),
+    shadow_opacity=150,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _OutputOptions:
@@ -106,6 +122,7 @@ class _OutputOptions:
     background_clean_mode: BackgroundCleanMode = BackgroundCleanMode.OFF
     background_tolerance: int = DEFAULT_TOLERANCE
     background_feather: int = 1
+    watermark: str = ""
 
     @classmethod
     def from_payload(cls, payload) -> "_OutputOptions":
@@ -117,7 +134,14 @@ class _OutputOptions:
             ),
             background_tolerance=getattr(payload, "background_tolerance", DEFAULT_TOLERANCE),
             background_feather=getattr(payload, "background_feather", 1),
+            watermark=getattr(payload, "watermark", ""),
         )
+
+    def marked(self, pages: list[Image.Image]) -> list[Image.Image]:
+        """``pages`` with the watermark in their bottom right corner, if there is one."""
+        if not self.watermark:
+            return pages
+        return [watermark(page, self.watermark, style=WATERMARK_STYLE).convert(page.mode) for page in pages]
 
     def geometry(self, *, page_width: float, page_height: float) -> PageGeometry:
         if not (math.isfinite(page_width) and math.isfinite(page_height)):
@@ -1206,6 +1230,7 @@ def _compose_cover_for_folder(
         background_feather=resolved_options.background_feather,
         title=title,
     )
+    pages = resolved_options.marked(pages)
     return _ComposedCover(pages=pages, summary=summary, geometry=geometry, seed=used_seed)
 
 
@@ -1294,6 +1319,7 @@ def _generate_for_single_folder(
         # Settings that leave no room for a cell, such as a margin wider than
         # half the page. Reported as the user's to fix, not as a server fault.
         return _generation_error(output_path=output_path, message=str(exc))
+    pages = resolved_options.marked(pages)
     output_files = export_pages(pages, output_path, export_format, dpi=geometry.dpi)
     video_file: str | None = None
     video_created = False

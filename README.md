@@ -18,6 +18,9 @@ publishing: cut out by hand and pasted onto a layout board.
   each one editable. Pick the fonts from Pasteup's own and every font
   installed on your computer; a preview shows the cover before it's saved, and
   **Shuffle** picks other images.
+- **Watermark:** your shop's name, or any short text, in the bottom right
+  corner of every preview sheet and cover, so they're marked as yours. The
+  page remembers it.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
 - **Resize or change format:** every image made 2x, 3x or 4x bigger, or kept
@@ -203,6 +206,7 @@ Default UI values:
 - `background_clean_mode`: `off` (`flatten` or `transparent` to enable)
 - `background_tolerance`: `240`
 - `background_feather`: `1`
+- `watermark`: empty (none); the page remembers the last one typed
 - `include_partial_page`: `false`
 - sheet `layout`: `showcase` in the app; `grid` for API requests that leave it
   out, as before
@@ -457,6 +461,11 @@ into pages in the chosen layout, and exports them.
   counted as background. Lower catches more; too low starts eating the subject.
 - `background_feather` (int, 0-25, default `1`): softens the mask edge, removing
   the grey halo around anti-aliased cut-outs.
+- `watermark` (str, at most 100 characters, default empty): text put in the
+  bottom right corner of every sheet and cover, such as the shop's name. Dark
+  type over a pale halo, sized against the page's shorter side, so it reads on
+  a white sheet and on a busy cover, and a cover preview shows it as the saved
+  cover will. Empty, or only spaces, for none. Print sheets are never marked.
 - `include_partial_page` (bool, default `false`, grid endpoints only): render a
   final page even when it is not completely filled.
 - Pages are capped at 100 megapixels after unit conversion (a 24 x 36 in poster
@@ -834,7 +843,8 @@ during a batch goes back to showing its progress.
      and JPG gives a JPG of each PNG (`POST /api/jobs/upscale-images`, or
      `POST /api/jobs/upscale-images-batch`). No sheets or cover needed.
 3. **Set up the page.** Size, units, DPI and format apply to sheets and covers
-   alike, and DPI to resized images too. **Clean up white backgrounds** can
+   alike, and DPI to resized images too. **Watermark** puts your text in the
+   corner of every sheet and cover; Pasteup remembers it. **Clean up white backgrounds** can
    make near-white backgrounds pure white or transparent.
 4. **Make your images.**
    - **Preview sheets:** every image (`POST /api/jobs/generate`, or
