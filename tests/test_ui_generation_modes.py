@@ -64,8 +64,9 @@ def test_app_js_checks_every_listed_bundle_after_a_batch_scan() -> None:
     assert 'generationState.selectedBatchFolders = generationState.mode === "batch" && selectedBatchFolders.length === 0' in script
     assert 'if (generationState.mode === "batch" && hasSelectedBatchFolders()) {\n    await validateSelectedBatchFolders();' in script
     # Scanning a typed path, choosing a folder in the folder browser, and
-    # choosing another "Saves to" all go on to check the bundles.
-    assert script.count("await runExclusive(scanFolderAndCheckBundles);") == 3
+    # choosing another "Saves to", or a listing folder that was listed as a
+    # bundle, all go on to check the bundles.
+    assert script.count("await runExclusive(scanFolderAndCheckBundles);") == 4
 
 
 def test_app_js_scans_the_folder_picked_inside_a_single_bundle_folder() -> None:
@@ -109,8 +110,8 @@ def test_app_js_remembers_saves_to_for_the_folder_scanned() -> None:
     assert 'browseOutputButton?.addEventListener("click", () => browseForFolder("output"));' in script
     assert 'await useChosenFolder(folderBrowserState.target, chosenPath);' in script
     assert 'if (target === "output") {' in script
-    # A "Saves to" folder that isn't made yet is no problem to warn about.
-    assert 'const notMadeYet = folderBrowserState.target === "output" && listing.missing;' in script
+    # A "Saves to" or listing folder that isn't made yet is no problem to warn about.
+    assert 'const notMadeYet = folderBrowserState.target !== "input" && listing.missing;' in script
 
 
 def test_app_js_leaves_saves_to_out_of_the_bundle_list() -> None:
@@ -119,6 +120,59 @@ def test_app_js_leaves_saves_to_out_of_the_bundle_list() -> None:
 
     assert "output_folder_path: generationState.outputFolderAtScan || null," in script
     assert "&& outputFolderEl.value.trim() !== generationState.outputFolderAtScan" in script
+
+
+def test_index_lets_listing_images_go_to_a_folder_of_their_own() -> None:
+    """A seller upscales into -Done- and lists from ---Ready---. With one "Saves
+    to", the sheets and cover made after an upscale went in -Done- too."""
+    html = INDEX_TEMPLATE.read_text()
+    step_three = html[html.index('id="output-actions-section"') :]
+    field = step_three[step_three.index('<input id="listing-folder"') :]
+    field = field[: field.index("/>")]
+
+    assert 'value=""' in field
+    assert 'placeholder="The “Saves to” folder"' in field
+    assert ">Listing images go to</label>" in step_three
+    assert 'aria-labelledby="browse-listing-button listing-folder-label"' in step_three
+    assert step_three.index('id="listing-folder"') < step_three.index('id="generate-button"')
+
+
+def test_app_js_sends_listing_images_to_their_folder_and_resized_ones_to_saves_to() -> None:
+    script = APP_JS.read_text()
+
+    assert "return listingFolderEl?.value.trim() || outputFolderEl.value.trim();" in script
+    for builder in (
+        "function readSingleFolderPayload() {",
+        "function readBatchFolderPayload() {",
+        "function readCoverCollagePayload(",
+        "function buildBatchCoverCollagePayload() {",
+        "function readPrintSheetsPayload() {",
+        "function buildBatchPrintSheetsPayload() {",
+    ):
+        body = script[script.index(builder) :]
+        body = body[: body.index("\n}\n")]
+        assert "readListingOutputPath()" in body, builder
+        assert "outputFolderEl" not in body, builder
+    for builder in ("function readUpscalePayload() {", "function buildBatchUpscalePayload() {"):
+        body = script[script.index(builder) :]
+        body = body[: body.index("\n}\n")]
+        assert "outputFolderEl.value.trim()" in body, builder
+    assert "payload: () => readSingleFolderPayload()," in script
+
+
+def test_app_js_remembers_the_listing_folder_for_the_folder_scanned() -> None:
+    script = APP_JS.read_text()
+
+    assert 'const LISTING_TO_STORAGE_KEY = "pasteup:listing-to";' in script
+    assert "localStorage.setItem(LISTING_TO_STORAGE_KEY, JSON.stringify(remembered));" in script
+    assert 'listingFolderEl?.addEventListener("change", applyChosenListingFolder);' in script
+    assert 'browseListingButton?.addEventListener("click", () => browseForFolder("listing"));' in script
+    assert 'browseOnClickInto(listingFolderEl, "listing");' in script
+    # Restored, or emptied for a folder with none, whenever "Saves to" is.
+    sync = script[script.index("function syncDerivedOutputPath() {") :]
+    assert "syncListingOutputPath();" in sync[: sync.index("\n}\n")]
+    # Never offered as a bundle.
+    assert "subfolder && subfolder.fullPath !== listingPath" in script
 
 
 def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
@@ -130,7 +184,7 @@ def test_app_js_browses_through_the_api_and_scans_the_folder_chosen() -> None:
     assert "if (requestId !== folderBrowserState.requestId) {\n    return;\n  }" in script
     assert "inputFolderEl.value = chosenPath;" in script
     # Disabled with the scan buttons while a job runs.
-    assert "[scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {" in script
+    assert "[scanButton, batchScanButton, browseFolderButton, browseOutputButton, browseListingButton].forEach((button) => {" in script
 
 
 def test_app_js_opens_the_computers_own_folder_window_first() -> None:
@@ -341,8 +395,8 @@ def test_app_js_routes_every_request_through_the_error_aware_helper() -> None:
     assert script.count("fetch(") == 1
     assert "if (response.ok && data) {" in script
     assert "typeof data?.detail === \"string\"" in script
-    # Sheets and a cover for one bundle, and starting a run for everything else.
-    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 3
+    # Sheets of a mode without a run, and starting a run for everything else.
+    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 2
     assert "await runExclusive(runPageGeneration);" in script
     assert "await runExclusive(runCoverCollage);" in script
     assert "await runExclusive(runUpscale);" in script
@@ -370,7 +424,8 @@ def test_app_js_shows_which_bundle_a_run_is_on_without_flooding_a_screen_reader(
 
     assert "return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;" in script
     assert 'parts.push(after > 0 ? `${pluralize(after, "bundle")} to go after this one` : "The last bundle");' in script
-    assert 'parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);' in script
+    # The step says what it is doing and where, as "Saving the sheets in ---Ready---: 2 of 5".
+    assert "parts.push(`${status.step}: ${status.step_done} of ${status.step_total}`);" in script
     # Drawn once per run, then only changed text is replaced; the per-image
     # count, which changes every second, is not read out.
     assert 'if (progressEl?.dataset.runId !== status.run_id) {' in script

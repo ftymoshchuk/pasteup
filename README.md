@@ -1,7 +1,8 @@
 # Pasteup
 
 Turn a folder of clip art into listing images: preview sheets, a cover collage
-and a short preview video, ready for Etsy and other marketplaces. Pasteup runs
+and a short preview video, ready for Etsy and other marketplaces. And into the
+product itself, for printables: print-ready PDFs for US Letter and A4. Pasteup runs
 on your own computer and works in your browser.
 
 The name comes from *paste-up*, how clip art was used before desktop
@@ -17,6 +18,9 @@ publishing: cut out by hand and pasted onto a layout board.
   each one editable. Pick the fonts from Pasteup's own and every font
   installed on your computer; a preview shows the cover before it's saved, and
   **Shuffle** picks other images.
+- **Watermark:** your shop's name, or any short text, in the bottom right
+  corner of every preview sheet and cover, so they're marked as yours. The
+  page remembers it.
 - **Preview video:** an MP4 slideshow of the sheets, exactly as long as you ask
   (Etsy's listing videos run 5 to 15 s).
 - **Resize or change format:** every image made 2x, 3x or 4x bigger, or kept
@@ -25,6 +29,13 @@ publishing: cut out by hand and pasted onto a layout board.
   needed. The folder check and the result show each size in pixels, inches
   and centimetres, and the DPI the files carry. Saved in a `PNG` and a `JPG`
   folder, or only one: the PNG keeps any transparency, the JPG is on white.
+- **Print sheets (PDF):** for junk journal kits, ephemera and other printables,
+  a PDF for US Letter and one for A4 with every image at its real size, ready
+  to print and cut out: its pixels at the DPI saved in it, or at one DPI for
+  every image. Pages are filled to waste as little paper as possible, each
+  row of images sharing a top edge to cut along, with optional cut lines and a
+  note asking buyers to print at 100%. An image too big for the paper is
+  turned to fit, or else shrunk, and the result says which.
 - **Clean-up:** transparent PNGs land on white instead of black, phone photos
   are turned upright, and near-white backgrounds can be removed.
 - **Batch mode:** process every bundle folder under a parent folder in one go.
@@ -151,7 +162,7 @@ Project layout:
 - `src/pasteup/main.py`: the FastAPI app
 - `src/pasteup/routes/`: the page and the `/api/jobs` endpoints
 - `src/pasteup/services/`: scanning and browsing folders, page composition,
-  collages, export, video
+  collages, print sheets and the PDF writer, export, video
 - `src/pasteup/models/`: request and response schemas
 - `src/pasteup/templates/` and `src/pasteup/static/`: the UI
 - `src/pasteup/cli.py`: the `pasteup` command; `shortcut.py` makes its launchers
@@ -178,7 +189,7 @@ Notes:
 - Hidden folders, `__MACOSX` (left by unpacking a zip made on a Mac) and
   `---Created---` are never offered as bundles, and covers don't look inside
   them.
-- Export output format supports `PNG` and `JPG`.
+- Export output format supports `PNG` and `JPG`; print sheets are PDFs.
 
 ---
 
@@ -195,12 +206,16 @@ Default UI values:
 - `background_clean_mode`: `off` (`flatten` or `transparent` to enable)
 - `background_tolerance`: `240`
 - `background_feather`: `1`
+- `watermark`: empty (none); the page remembers the last one typed
 - `include_partial_page`: `false`
 - sheet `layout`: `showcase` in the app; `grid` for API requests that leave it
   out, as before
 - `images_per_page`: `12` (showcase only)
 - resizing `scale`: `2` (also `1` for the same size, `3` or `4`)
 - resizing `save_as`: `both` (PNG and JPG; also `png` or `jpg`)
+- print sheets `papers`: `["letter", "a4"]`; `dpi`: `null` (each file's own,
+  300 for a file with none); `margin`: `0.25` in (`6` mm); `gap`: `0.125` in
+  (`3` mm); `cut_lines`: `false`; `print_note`: `true`
 
 Behavior defaults:
 - Scan sample size: first `5` files (`sample_files`) in sorted order.
@@ -208,12 +223,18 @@ Behavior defaults:
   `images_per_page`, shared evenly over the fewest sheets that hold them.
 - Export naming: `page_001`, `page_002`, ...
 - Export conflict handling: never overwrite existing `page_###`; continue at next index.
+- Print sheets: `print_sheets_letter.pdf` and `print_sheets_a4.pdf`; a PDF
+  already there is never overwritten, the new one is `print_sheets_letter_2.pdf`
+  and so on.
 - Upscaled images keep their image's name, in `PNG` and `JPG` folders inside
   the bundle's output folder, so upscaling again replaces the files the last
   run made.
 - Output folder: a `---Created---` folder next to the folder scanned, unless
   another is chosen in **Saves to**. The page remembers that choice for the
   folder scanned.
+- Listing images (preview sheets, covers and print sheets) go in **Saves to**
+  too, unless another folder is chosen in step 3's **Listing images go to**,
+  also remembered for the folder scanned.
 
 ---
 
@@ -443,6 +464,11 @@ into pages in the chosen layout, and exports them.
   counted as background. Lower catches more; too low starts eating the subject.
 - `background_feather` (int, 0-25, default `1`): softens the mask edge, removing
   the grey halo around anti-aliased cut-outs.
+- `watermark` (str, at most 100 characters, default empty): text put in the
+  bottom right corner of every sheet and cover, such as the shop's name. Dark
+  type over a pale halo, sized against the page's shorter side, so it reads on
+  a white sheet and on a busy cover, and a cover preview shows it as the saved
+  cover will. Empty, or only spaces, for none. Print sheets are never marked.
 - `include_partial_page` (bool, default `false`, grid endpoints only): render a
   final page even when it is not completely filled.
 - Pages are capped at 100 megapixels after unit conversion (a 24 x 36 in poster
@@ -694,15 +720,75 @@ folder does: it is never taken for a bundle.
   every bundle's files together
 - `message` (str)
 
+### `POST /api/jobs/print-sheets`
+A printable PDF per paper size of one bundle's images, each at its real size,
+for junk journal kits, ephemera and other printables. The images are those the
+folder check counts. Each prints at its pixels over its DPI: the DPI saved in
+the file (300 for a file that carries none), or `dpi` for every image. An
+image too big for the paper is turned a quarter turn if that makes it fit, and
+otherwise shrunk as little as fits. Fully transparent edges are trimmed, as
+they print as nothing; white edges are kept, as they may be the card itself,
+unless background clean-up makes them transparent. Images are embedded as
+JPEG on white, no sharper than 300 DPI (or their own DPI, when higher) at the
+size they print. The PDF asks print dialogs to print at actual size.
+
+**Request body**
+```json
+{
+  "folder_path": "/path/to/bundle",
+  "output_path": "/path/to/output",
+  "papers": ["letter", "a4"],
+  "dpi": null,
+  "unit": "in",
+  "margin": 0.25,
+  "gap": 0.125,
+  "cut_lines": false,
+  "print_note": true,
+  "background_clean_mode": "off"
+}
+```
+- `papers` (list): `"letter"` (8.5 x 11 in) and/or `"a4"` (210 x 297 mm).
+- `dpi` (int 1-1200 or null): print every image at this DPI; null for each
+  file's own.
+- `unit` (`"in"` | `"mm"`), `margin`, `gap` (number or null): the blank round
+  each page's edge, and between images. Null gives 0.25 in and 0.125 in, or
+  6 mm and 3 mm.
+- `cut_lines` (bool): a thin dashed line round each image.
+- `print_note` (bool): "Print at 100% (actual size)" in each page's bottom
+  margin, when the margin has room for it.
+- `background_clean_mode`, `background_tolerance`, `background_feather`: as
+  for `/generate`.
+
+**Response fields**
+- `success` (bool), `total_images` (int): images placed
+- `output_path` (str), `output_files` (list[str]): the PDFs
+- `pdfs` (list): per PDF, `paper`, `paper_name`, `file`, `pages`, `file_size`
+  (bytes; Etsy takes files of up to 20 MB), `turned_files` and `shrunk_files`
+- `images_skipped` (int), `skipped_files` (list[str]): files that couldn't be read
+- `no_dpi_files` (list[str]): images printed at 300 DPI because they carry none
+- `dpi` (int or null), `backgrounds_cleaned` (int), `message` (str)
+
+### `POST /api/jobs/print-sheets-batch`
+The same for each selected bundle, into `<created_output_root_path>/<bundle>`.
+It takes `parent_folder_path`, `created_output_root_path` and
+`selected_subfolders` as `/upscale-images-batch` does, and the options of
+`/print-sheets`. Its `bundle_results` give each bundle's `folder_name`,
+`success`, `total_images`, `output_path`, `output_files`, `pdfs`,
+`images_skipped` and `message`.
+
 ### Background runs: `POST /api/jobs/runs/...`
 A batch can take minutes, half an hour for many bundles upscaled 4x, and the
 endpoints above answer only once it is done. These start the same job in the
 background instead and answer at once, so its progress can be shown:
 
+- `POST /api/jobs/runs/generate` (one bundle's sheets, and its video)
 - `POST /api/jobs/runs/generate-all-folders`
+- `POST /api/jobs/runs/generate-cover-collage` (one bundle's cover)
 - `POST /api/jobs/runs/generate-cover-collage-batch`
 - `POST /api/jobs/runs/upscale-images-batch`
 - `POST /api/jobs/runs/upscale-images` (one bundle, whose images are counted)
+- `POST /api/jobs/runs/print-sheets-batch`
+- `POST /api/jobs/runs/print-sheets` (one bundle, whose images are counted)
 
 Each takes the same request body as the endpoint of the same name without
 `/runs`, and checks it the same way first, so a bad request is still a `400`.
@@ -712,15 +798,17 @@ one does, starting another answers `409`.
 ### `GET /api/jobs/runs/{run_id}`
 A run's status, to ask after every second or so:
 - `run_id` (str)
-- `kind` (`"sheets"` | `"cover"` | `"upscale"`)
+- `kind` (`"sheets"` | `"cover"` | `"upscale"` | `"print"`)
 - `batch` (bool): false for one bundle
 - `status` (`"running"` | `"done"` | `"failed"`)
 - `bundles_total`, `bundles_done` (int)
 - `bundle_number` (int | null), `bundle_name` (str | null): the bundle being
   worked on, counted from 1, while the run is going
 - `step` (str | null), `step_done`, `step_total` (int | null): what that
-  bundle is doing, such as `"Upscaling images"`, and how many of its images are
-  done, when they are counted
+  bundle is doing and where, such as `"Upscaling images 2x into the PNG and
+  JPG folders"`, `"Laying out the cover"` or `"Saving the sheets in
+  ---Ready---"`, and how many of its images or sheets are done, when they are
+  counted
 - `elapsed_seconds` (float)
 - `result` (object | null): once `done`, the response the endpoint without
   `/runs` would have given, with each bundle's own outcome in it
@@ -762,9 +850,12 @@ during a batch goes back to showing its progress.
      and JPG gives a JPG of each PNG (`POST /api/jobs/upscale-images`, or
      `POST /api/jobs/upscale-images-batch`). No sheets or cover needed.
 3. **Set up the page.** Size, units, DPI and format apply to sheets and covers
-   alike, and DPI to resized images too. **Clean up white backgrounds** can
+   alike, and DPI to resized images too. **Watermark** puts your text in the
+   corner of every sheet and cover; Pasteup remembers it. **Clean up white backgrounds** can
    make near-white backgrounds pure white or transparent.
-4. **Make your images.**
+4. **Make your images.** They go in **Saves to**, or in the folder chosen in
+   **Listing images go to**: upscale into `-Done-` and make listing images
+   into `---Ready---` from one scan.
    - **Preview sheets:** every image (`POST /api/jobs/generate`, or
      `POST /api/jobs/generate-all-folders` for many bundles), as a
      **Showcase**, side by side filling each sheet, up to **Most images a
@@ -777,12 +868,28 @@ during a batch goes back to showing its progress.
      (`POST /api/jobs/preview-cover-collage`); **Shuffle** picks other images,
      and **Make cover** saves the cover shown. **Only use certain images**
      limits it to the files you name.
-   Making images for many bundles, or resizing, shows which bundle it's on,
-   how many are left and how long it has taken. Reloading the page keeps
-   showing it.
+   - **Print sheets (PDF):** a PDF for **US Letter** and one for **A4**, or
+     either, with every image at its real size, to sell as a printable
+     (`POST /api/jobs/print-sheets`, or `POST /api/jobs/print-sheets-batch`).
+     Leave **DPI** empty to print each image at the DPI saved in it, or give
+     one for every image. **Spacing and cut lines** sets the margin, the gap
+     between images and dashed cut lines; **Remind buyers to print at 100%**
+     adds a line saying so in each page's margin. Of step 2, only **Clean up
+     white backgrounds** applies: its page size and DPI are for listing images.
+   Making anything shows which bundle it's on, what it is doing there (laying
+   out, saving into which folder, making the video), how many are left and
+   how long it has taken. Reloading the page keeps showing it.
 5. **Your files** lists what was made and where it was saved; **Copy** puts a
    path on the clipboard, and **Open** shows the folder in Finder or File
    Explorer.
+
+On a wide window, **Folder check** stays in view beside steps 1 and 2, and
+**Your files** beside step 3. Scrolled out of view, what they say shows in a
+bar pinned to the top of the window: the folder checked, and what a job is
+doing with its progress, then how it ended, with **See your files**.
+
+The **Chalkboard** button switches to a dark theme, and the choice is
+remembered. Until you pick one, the page follows your system setting.
 
 ---
 
