@@ -16,7 +16,7 @@ from pasteup.main import app
 from pasteup.models.schemas import JobStatus
 from pasteup.routes import jobs
 from pasteup.services import upscaler
-from pasteup.services.runs import RunRegistry
+from pasteup.services.runs import Run, RunRegistry
 
 client = TestClient(app)
 
@@ -106,6 +106,75 @@ def test_one_bundle_upscaled_in_the_background(tmp_path: Path) -> None:
     assert len(finished["result"]["output_files"]) == 6
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "kind", "fields"),
+    [
+        ("generate", "sheets", SHEETS),
+        ("generate-cover-collage", "cover", {**SHEETS, "collage_template": "feature-spread", "seed": 7}),
+    ],
+)
+def test_one_bundles_sheets_and_cover_run_in_the_background_too(
+    tmp_path: Path, endpoint: str, kind: str, fields: dict
+) -> None:
+    """They answered only when done, so the page could say nothing while they ran."""
+    (folder,) = _bundles(tmp_path, {"Floral bundle": 12})
+    answered_out, run_out = tmp_path / "answered", tmp_path / "run"
+
+    answered = client.post(f"/api/jobs/{endpoint}", json={"folder_path": folder, "output_path": str(answered_out), **fields})
+    assert answered.status_code == 200, answered.text
+    started = _start(endpoint, {"folder_path": folder, "output_path": str(run_out), **fields})
+    finished = _wait_until_finished(started["run_id"])
+
+    assert (started["kind"], started["batch"], started["bundles_total"]) == (kind, False, 1)
+    assert finished["status"] == "done"
+    assert str(finished["result"]).replace(str(run_out), str(answered_out)) == str(answered.json())
+
+
+def test_one_bundle_with_no_images_is_refused_before_a_run_starts(tmp_path: Path, fresh_runs: RunRegistry) -> None:
+    (tmp_path / "empty").mkdir()
+
+    for endpoint in ("generate", "generate-cover-collage"):
+        response = client.post(
+            f"/api/jobs/runs/{endpoint}",
+            json={"folder_path": str(tmp_path / "empty"), "output_path": str(tmp_path / "out"), **SHEETS},
+        )
+        assert response.status_code == 400, endpoint
+    assert fresh_runs.latest() is None
+
+
+def test_each_step_says_what_it_is_doing_and_where(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A seller asked to see what Pasteup is doing: laying out, saving and where."""
+    steps: list[tuple[str, int | None, int | None]] = []
+    record = Run.step
+
+    def noting(self, label, done=None, total=None):
+        steps.append((label, done, total))
+        return record(self, label, done, total)
+
+    monkeypatch.setattr(Run, "step", noting)
+    (folder,) = _bundles(tmp_path, {"Floral bundle": 3})
+    ready = tmp_path / "---Ready---"
+
+    for endpoint, fields in (
+        ("generate", {**SHEETS, "include_partial_page": True}),
+        ("generate-cover-collage", SHEETS),
+        ("print-sheets", {"papers": ["letter"]}),
+        ("upscale-images", {"scale": 1, "save_as": "png"}),
+    ):
+        started = _start(endpoint, {"folder_path": folder, "output_path": str(ready), **fields})
+        assert _wait_until_finished(started["run_id"])["status"] == "done", endpoint
+
+    assert steps == [
+        ("Laying out the sheets", None, None),
+        ("Saving the sheets in ---Ready---", 0, 1),
+        ("Saving the sheets in ---Ready---", 1, 1),
+        ("Laying out the cover", None, None),
+        ("Saving the cover in ---Ready---", None, None),
+        *[("Placing images on the PDF pages in ---Ready---", done, 3) for done in range(1, 4)],
+        *[("Saving images into the PNG folder", done, 3) for done in range(4)],
+    ]
+
+
 def test_progress_names_the_bundle_and_counts_its_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -132,7 +201,7 @@ def test_progress_names_the_bundle_and_counts_its_images(
 
     assert status["status"] == "running"
     assert (status["bundle_number"], status["bundle_name"], status["bundles_done"]) == (2, "Floral bundle", 1)
-    assert (status["step"], status["step_done"], status["step_total"]) == ("Upscaling images", 1, 3)
+    assert (status["step"], status["step_done"], status["step_total"]) == ("Upscaling images 2x into the PNG and JPG folders", 1, 3)
     assert status["result"] is None
 
     finished = _wait_until_finished(started["run_id"])

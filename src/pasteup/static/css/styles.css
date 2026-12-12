@@ -324,19 +324,126 @@ a {
     grid-row: 3;
   }
 
-  .result-panel {
+  /* The slot is as tall as its steps, and the card sticks inside it: stuck
+     to the page instead, the folder check went on over "Your files". */
+  .result-slot {
     grid-column: 2;
-    position: sticky;
-    top: 1.75rem;
+    align-self: stretch;
   }
 
-  .result-panel--scan {
+  .result-slot--scan {
     grid-row: 1 / span 2;
   }
 
-  .result-panel--files {
+  .result-slot--files {
     grid-row: 3;
   }
+
+  /* .card.result-panel, as .card, which comes later, makes cards relative:
+     a plain .result-panel was never sticky. A card taller than the window
+     scrolls inside, so its end can be read while it stays in view. */
+  .card.result-panel {
+    position: sticky;
+    top: calc(1.75rem + var(--status-bar-offset, 0px));
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 3.5rem - var(--status-bar-offset, 0px));
+  }
+
+  .card.result-panel > .result-card {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+}
+
+/* ---------- Status bar ---------- */
+
+/* Fixed rather than sticky: shown and hidden as the cards it stands in for
+   scroll out of view and back, it must not move the page as it does. */
+.status-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--paper-raised);
+  border-bottom: 2px solid var(--line);
+  box-shadow: 0 3px 0 var(--shadow);
+}
+
+.status-bar__inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0.5rem 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1.5rem;
+}
+
+.status-bar__folder {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  flex: 1 1 18rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.status-bar__folder:hover .status-bar__text,
+.status-bar__folder:focus-visible .status-bar__text {
+  text-decoration: underline;
+}
+
+.status-bar__run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.9rem;
+  flex: 2 1 26rem;
+  min-width: 0;
+}
+
+.status-bar__run-text {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.status-bar__text {
+  min-width: 0;
+  font-size: 0.92rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.status-bar__detail {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.status-bar__progress {
+  flex: 1 1 8rem;
+  max-width: 14rem;
+}
+
+.status-bar .result-badge {
+  flex: none;
+}
+
+/* Brought into view from the status bar: clear of it. */
+.result-panel {
+  scroll-margin-top: 6rem;
 }
 
 /* ---------- Cards ---------- */
@@ -375,7 +482,8 @@ a {
   z-index: 1;
 }
 
-.layout > .card:nth-child(even)::before {
+.layout > .card:nth-child(even)::before,
+.result-slot--scan > .card::before {
   left: 22%;
   transform: translateX(-50%) rotate(2.5deg);
 }

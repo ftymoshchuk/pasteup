@@ -7,6 +7,8 @@ const GENERATION_MODES = {
     inputLabel: "Bundle folder",
     outputLabel: "Saves to",
     endpoint: "/api/jobs/generate",
+    // In the background, so the status bar can say what it is doing.
+    runEndpoint: "/api/jobs/runs/generate",
     payload: () => readSingleFolderPayload(),
     statusMessage: "Making preview sheets…",
     buttonText: "Make preview sheets",
@@ -246,14 +248,11 @@ function setBusy(isBusy) {
 }
 
 // Each result card sits beside its step on wide screens and below it on narrow
-// ones, where it can be out of view; bring the one about to change into view.
+// ones, where it can be out of view: the status bar's buttons bring it back.
 function revealResult(container) {
   const panel = container.closest(".result-panel") || container;
-  const { top } = panel.getBoundingClientRect();
-  if (top < 0 || top > window.innerHeight * 0.75) {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-  }
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }
 
 function fileName(path) {
@@ -2986,15 +2985,7 @@ async function runCoverCollage() {
 
   if (generationState.mode !== "batch") {
     renderPendingResult(generationResultEl, "Working", `Making a ${selectedTemplateLabel.toLowerCase()} cover…`);
-    revealResult(generationResultEl);
-
-    const { ok, data: result, errorMessage } = await postJson("/api/jobs/generate-cover-collage", readCoverCollagePayload());
-    if (!ok) {
-      renderFailedResult(generationResultEl, errorMessage);
-      return;
-    }
-
-    renderGenerationSummary(result, "cover");
+    await startRun("/api/jobs/runs/generate-cover-collage", readCoverCollagePayload());
     return;
   }
 
@@ -3005,7 +2996,6 @@ async function runCoverCollage() {
   }
 
   renderPendingResult(generationResultEl, "Working", `Making ${selectedTemplateLabel.toLowerCase()} covers for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
-  revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/generate-cover-collage-batch", payload);
 }
@@ -3024,8 +3014,7 @@ async function runUpscale() {
 
   if (generationState.mode !== "batch") {
     renderPendingResult(generationResultEl, "Working", `${doing}…`);
-    revealResult(generationResultEl);
-
+  
     // A second or two an image, so even one bundle shows how far it has got.
     await startRun("/api/jobs/runs/upscale-images", readUpscalePayload());
     return;
@@ -3038,7 +3027,6 @@ async function runUpscale() {
   }
 
   renderPendingResult(generationResultEl, "Working", `${doing} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
-  revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/upscale-images-batch", payload);
 }
@@ -3062,8 +3050,7 @@ async function runPrintSheets() {
 
   if (generationState.mode !== "batch") {
     renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers}…`);
-    revealResult(generationResultEl);
-
+  
     // Every image is read and embedded, so even one bundle shows how far it has got.
     await startRun("/api/jobs/runs/print-sheets", readPrintSheetsPayload());
     return;
@@ -3076,7 +3063,6 @@ async function runPrintSheets() {
   }
 
   renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
-  revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/print-sheets-batch", payload);
 }
@@ -3139,7 +3125,6 @@ generateButton?.addEventListener("click", async () => {
 async function runPageGeneration() {
   const config = getSelectedGenerationModeConfig();
   renderPendingResult(generationResultEl, "Working", getGenerationStatusMessage());
-  revealResult(generationResultEl);
 
   if (config.runEndpoint) {
     await startRun(config.runEndpoint, config.payload());
@@ -3245,13 +3230,16 @@ function describeRunHeadline(status) {
     return status.batch ? `Starting on ${pluralize(status.bundles_total, "bundle")}…` : "Starting…";
   }
 
-  // Same-size runs say "Saving images" as their step.
-  const saving = status.kind === "upscale" && status.step === "Saving images";
+  // Same-size runs say "Saving images into …" as their step.
+  const saving = status.kind === "upscale" && String(status.step || "").startsWith("Saving images");
   if (!status.batch) {
-    if (status.kind === "print") {
-      return `Making print sheets for ${status.bundle_name}…`;
-    }
-    return `${saving ? "Saving" : "Upscaling"} the images in ${status.bundle_name}…`;
+    const doing = {
+      sheets: "Making preview sheets for",
+      cover: "Making a cover for",
+      upscale: saving ? "Saving the images in" : "Upscaling the images in",
+      print: "Making print sheets for",
+    }[status.kind] || "Working on";
+    return `${doing} ${status.bundle_name}…`;
   }
 
   const doing = {
@@ -3265,9 +3253,10 @@ function describeRunHeadline(status) {
 
 function describeRunDetail(status) {
   const parts = [];
-  // Only images are counted; any other step, such as the preview video, is named.
-  if (status.step_total) {
-    parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);
+  // What it is doing now, such as "Saving the sheets in ---Ready---", and how
+  // far through that it is.
+  if (status.step && status.step_total) {
+    parts.push(`${status.step}: ${status.step_done} of ${status.step_total}`);
   } else if (status.step) {
     parts.push(status.step);
   }
@@ -3360,6 +3349,122 @@ async function showVersionStatus() {
 }
 
 restoreTheme();
+// The status bar, pinned to the top of the window: what the folder check says
+// while its card is scrolled out of view, and what "Your files" says (what a
+// job is doing now, then how it ended) while that card is. It copies the
+// cards rather than being told separately, so it can never say otherwise.
+const statusBarEl = document.getElementById("status-bar");
+const statusBarFolderButton = document.getElementById("status-bar-folder");
+const statusBarFolderBadgeEl = document.getElementById("status-bar-folder-badge");
+const statusBarFolderNameEl = document.getElementById("status-bar-folder-name");
+const statusBarFolderMessageEl = document.getElementById("status-bar-folder-message");
+const statusBarRunEl = document.getElementById("status-bar-run");
+const statusBarRunBadgeEl = document.getElementById("status-bar-run-badge");
+const statusBarRunHeadlineEl = document.getElementById("status-bar-run-headline");
+const statusBarRunDetailEl = document.getElementById("status-bar-run-detail");
+const statusBarProgressEl = document.getElementById("status-bar-progress");
+const statusBarShowFilesButton = document.getElementById("status-bar-show-files");
+// A card counts as in view with this much of it showing below the bar.
+const STATUS_BAR_TOP = 72;
+const STATUS_BAR_CARD_IN_VIEW = 140;
+
+const statusBarState = {
+  // Something new in "Your files" (work going on, or how it ended) that its
+  // card hasn't been seen showing.
+  filesUnseen: false,
+  filesWorking: false,
+  // What "Your files" said last: news is a change to it, not a copied path.
+  filesSaid: "",
+  frame: 0,
+};
+
+function copyBadge(fromEl, toEl) {
+  const badge = fromEl.querySelector(".result-badge");
+  toEl.className = badge ? badge.className : "result-badge result-badge--neutral";
+  setTextIfChanged(toEl, badge?.textContent.trim() || "");
+  return badge?.textContent.trim() || "";
+}
+
+function updateStatusBarFolder() {
+  const label = copyBadge(scanResultEl, statusBarFolderBadgeEl);
+  const folderPath = generationState.mode === "single" ? readWorkingFolderPath() : readMainInputFolderPath();
+  setTextIfChanged(statusBarFolderNameEl, folderPath ? `${fileName(folderPath)}:` : "");
+  setTextIfChanged(statusBarFolderMessageEl, scanResultEl.querySelector(".result-message")?.textContent.trim() || "");
+  statusBarFolderButton.dataset.empty = String(label === "" || label === "Waiting");
+  refreshStatusBar();
+}
+
+function updateStatusBarFiles() {
+  const label = copyBadge(generationResultEl, statusBarRunBadgeEl);
+  const progressEl = generationResultEl.querySelector(".run-progress");
+  const headline = generationResultEl.querySelector(".result-message")?.textContent.trim() || "";
+  setTextIfChanged(statusBarRunHeadlineEl, headline);
+  setTextIfChanged(statusBarRunDetailEl, progressEl?.querySelector(".run-progress__detail")?.textContent || "");
+  const bar = progressEl?.querySelector("progress");
+  statusBarProgressEl.hidden = !bar;
+  if (bar) {
+    statusBarProgressEl.max = bar.max;
+    statusBarProgressEl.value = bar.value;
+  }
+
+  // Nothing made yet is nothing to show; anything else is news until seen.
+  statusBarState.filesWorking = label === "Working";
+  const said = `${label}\n${headline}`;
+  if (said !== statusBarState.filesSaid) {
+    statusBarState.filesSaid = said;
+    statusBarState.filesUnseen = label !== "" && label !== "Waiting";
+  }
+  statusBarShowFilesButton.hidden = statusBarState.filesWorking;
+  refreshStatusBar();
+}
+
+function cardInView(cardEl) {
+  const rect = cardEl.getBoundingClientRect();
+  const showing = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, STATUS_BAR_TOP);
+  return showing >= Math.min(STATUS_BAR_CARD_IN_VIEW, rect.height / 2);
+}
+
+function refreshStatusBar() {
+  if (!statusBarEl) {
+    return;
+  }
+  const scanCard = scanResultEl.closest(".result-panel");
+  const filesCard = generationResultEl.closest(".result-panel");
+  const filesInView = cardInView(filesCard);
+  // A job's outcome, once its card has been seen, is no longer news.
+  if (filesInView && !statusBarState.filesWorking) {
+    statusBarState.filesUnseen = false;
+  }
+
+  statusBarFolderButton.hidden = statusBarFolderButton.dataset.empty !== "false" || cardInView(scanCard);
+  statusBarRunEl.hidden = !statusBarState.filesUnseen || filesInView;
+  statusBarEl.hidden = statusBarFolderButton.hidden && statusBarRunEl.hidden;
+  // Cards that stay in view beside their steps are kept clear of it.
+  document.documentElement.style.setProperty("--status-bar-offset", `${statusBarEl.hidden ? 0 : statusBarEl.offsetHeight}px`);
+}
+
+function scheduleStatusBarRefresh() {
+  if (!statusBarState.frame) {
+    statusBarState.frame = requestAnimationFrame(() => {
+      statusBarState.frame = 0;
+      refreshStatusBar();
+    });
+  }
+}
+
+if (statusBarEl) {
+  // Every change to a card: its words, and a progress bar's value.
+  const watch = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["value", "max", "class"] };
+  new MutationObserver(updateStatusBarFolder).observe(scanResultEl, watch);
+  new MutationObserver(updateStatusBarFiles).observe(generationResultEl, watch);
+  window.addEventListener("scroll", scheduleStatusBarRefresh, { passive: true });
+  window.addEventListener("resize", scheduleStatusBarRefresh);
+  statusBarFolderButton.addEventListener("click", () => revealResult(scanResultEl));
+  statusBarShowFilesButton.addEventListener("click", () => revealResult(generationResultEl));
+  updateStatusBarFolder();
+  updateStatusBarFiles();
+}
+
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
 updateSheetLayoutControls();

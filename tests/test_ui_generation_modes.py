@@ -395,8 +395,8 @@ def test_app_js_routes_every_request_through_the_error_aware_helper() -> None:
     assert script.count("fetch(") == 1
     assert "if (response.ok && data) {" in script
     assert "typeof data?.detail === \"string\"" in script
-    # Sheets and a cover for one bundle, and starting a run for everything else.
-    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 3
+    # Sheets of a mode without a run, and starting a run for everything else.
+    assert script.count("renderFailedResult(generationResultEl, errorMessage);") == 2
     assert "await runExclusive(runPageGeneration);" in script
     assert "await runExclusive(runCoverCollage);" in script
     assert "await runExclusive(runUpscale);" in script
@@ -424,7 +424,8 @@ def test_app_js_shows_which_bundle_a_run_is_on_without_flooding_a_screen_reader(
 
     assert "return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;" in script
     assert 'parts.push(after > 0 ? `${pluralize(after, "bundle")} to go after this one` : "The last bundle");' in script
-    assert 'parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);' in script
+    # The step says what it is doing and where, as "Saving the sheets in ---Ready---: 2 of 5".
+    assert "parts.push(`${status.step}: ${status.step_done} of ${status.step_total}`);" in script
     # Drawn once per run, then only changed text is replaced; the per-image
     # count, which changes every second, is not read out.
     assert 'if (progressEl?.dataset.runId !== status.run_id) {' in script

@@ -59,6 +59,29 @@
       </div>
     </header>
 
+    <!-- Pinned to the top of the window: the folder checked, while its card is
+         out of view, and what a job is doing, while "Your files" is. Both cards
+         say the same to a screen reader, so this one is for the eye. -->
+    <div id="status-bar" class="status-bar" hidden>
+      <div class="status-bar__inner">
+        <button id="status-bar-folder" class="status-bar__folder" type="button" hidden title="Go to the folder check">
+          <span id="status-bar-folder-badge" class="result-badge result-badge--neutral"></span>
+          <span class="status-bar__text"><strong id="status-bar-folder-name"></strong> <span id="status-bar-folder-message"></span></span>
+        </button>
+        <div id="status-bar-run" class="status-bar__run" hidden>
+          <div class="status-bar__run-text">
+            <span id="status-bar-run-badge" class="result-badge result-badge--neutral">Working</span>
+            <span class="status-bar__text">
+              <strong id="status-bar-run-headline"></strong>
+              <span id="status-bar-run-detail" class="status-bar__detail"></span>
+            </span>
+          </div>
+          <progress id="status-bar-progress" class="run-progress__bar status-bar__progress" aria-hidden="true"></progress>
+          <button id="status-bar-show-files" class="secondary-button button-small" type="button" hidden>See your files</button>
+        </div>
+      </div>
+    </div>
+
     <main id="main" class="layout">
       <section class="card step step--pick" aria-labelledby="step-1-title">
         <h2 id="step-1-title" class="step__title"><span class="step__number" aria-hidden="true">1</span>Pick your clip art</h2>
@@ -205,6 +228,9 @@
         </section>
       </section>
 
+      <!-- Each result card sits in a slot as tall as its steps, so on wide
+           screens it stays in view beside them and no further. -->
+      <div class="result-slot result-slot--scan">
       <section class="card result-panel result-panel--scan" aria-labelledby="scan-result-heading">
         <h2 id="scan-result-heading" class="step__title">
           <svg class="doodle" viewBox="0 0 48 48" aria-hidden="true">
@@ -220,6 +246,7 @@
           </div>
         </div>
       </section>
+      </div>
 
       <section class="card step step--page" aria-labelledby="step-2-title">
         <h2 id="step-2-title" class="step__title"><span class="step__number" aria-hidden="true">2</span>Set up the page</h2>
@@ -543,6 +570,7 @@
         </div>
       </section>
 
+      <div class="result-slot result-slot--files">
       <section class="card result-panel result-panel--files" aria-labelledby="generation-result-heading">
         <h2 id="generation-result-heading" class="step__title">
           <svg class="doodle" viewBox="0 0 48 48" aria-hidden="true">
@@ -559,6 +587,7 @@
           </div>
         </div>
       </section>
+      </div>
     </main>
 
     <footer class="site-footer">

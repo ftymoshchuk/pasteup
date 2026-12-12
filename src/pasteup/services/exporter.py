@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Callable, Literal, Sequence
 
 from PIL import Image
 
@@ -74,6 +74,7 @@ def export_pages(
     path_mode: PathMode = "relative",
     filename_prefix: str = "page",
     dpi: int = DEFAULT_DPI,
+    report: Callable[[int, int], None] | None = None,
 ) -> list[str]:
     """Export composed pages with sequential names and conflict-safe behavior.
 
@@ -84,6 +85,7 @@ def export_pages(
 
     ``dpi`` is stamped into every exported file so the page reports its intended
     physical size to print software rather than defaulting to 72 DPI.
+    ``report(saved, total)`` is called before the first page and after each.
     """
     target_dir = Path(output_dir).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -99,6 +101,8 @@ def export_pages(
     current_index = _next_available_index(target_dir, filename_prefix, extension)
 
     saved_paths: list[str] = []
+    if report:
+        report(0, len(pages))
     for page in pages:
         output_path = target_dir / f"{filename_prefix}_{current_index:03d}.{extension}"
         _save_image(page, output_path, normalized_format, dpi=resolved_dpi)
@@ -111,5 +115,7 @@ def export_pages(
             raise ValueError("Unsupported path_mode. Use 'relative' or 'absolute'.")
 
         current_index += 1
+        if report:
+            report(len(saved_paths), len(pages))
 
     return saved_paths

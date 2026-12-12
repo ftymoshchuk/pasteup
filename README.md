@@ -781,7 +781,9 @@ A batch can take minutes, half an hour for many bundles upscaled 4x, and the
 endpoints above answer only once it is done. These start the same job in the
 background instead and answer at once, so its progress can be shown:
 
+- `POST /api/jobs/runs/generate` (one bundle's sheets, and its video)
 - `POST /api/jobs/runs/generate-all-folders`
+- `POST /api/jobs/runs/generate-cover-collage` (one bundle's cover)
 - `POST /api/jobs/runs/generate-cover-collage-batch`
 - `POST /api/jobs/runs/upscale-images-batch`
 - `POST /api/jobs/runs/upscale-images` (one bundle, whose images are counted)
@@ -803,8 +805,10 @@ A run's status, to ask after every second or so:
 - `bundle_number` (int | null), `bundle_name` (str | null): the bundle being
   worked on, counted from 1, while the run is going
 - `step` (str | null), `step_done`, `step_total` (int | null): what that
-  bundle is doing, such as `"Upscaling images"`, and how many of its images are
-  done, when they are counted
+  bundle is doing and where, such as `"Upscaling images 2x into the PNG and
+  JPG folders"`, `"Laying out the cover"` or `"Saving the sheets in
+  ---Ready---"`, and how many of its images or sheets are done, when they are
+  counted
 - `elapsed_seconds` (float)
 - `result` (object | null): once `done`, the response the endpoint without
   `/runs` would have given, with each bundle's own outcome in it
@@ -872,12 +876,17 @@ during a batch goes back to showing its progress.
      between images and dashed cut lines; **Remind buyers to print at 100%**
      adds a line saying so in each page's margin. Of step 2, only **Clean up
      white backgrounds** applies: its page size and DPI are for listing images.
-   Making images for many bundles, resizing, or making print sheets shows
-   which bundle it's on, how many are left and how long it has taken. Reloading the page keeps
-   showing it.
+   Making anything shows which bundle it's on, what it is doing there (laying
+   out, saving into which folder, making the video), how many are left and
+   how long it has taken. Reloading the page keeps showing it.
 5. **Your files** lists what was made and where it was saved; **Copy** puts a
    path on the clipboard, and **Open** shows the folder in Finder or File
    Explorer.
+
+On a wide window, **Folder check** stays in view beside steps 1 and 2, and
+**Your files** beside step 3. Scrolled out of view, what they say shows in a
+bar pinned to the top of the window: the folder checked, and what a job is
+doing with its progress, then how it ended, with **See your files**.
 
 The **Chalkboard** button switches to a dark theme, and the choice is
 remembered. Until you pick one, the page follows your system setting.

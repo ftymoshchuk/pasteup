@@ -34,8 +34,20 @@ All notable changes to Pasteup are recorded here. The format follows
   go in **Saves to**. With one folder for everything, the sheets and cover
   made after an upscale went in with the upscaled images. Remembered for the
   folder scanned; empty, everything goes in **Saves to** as before.
+- **Status bar** pinned to the top of the window: the folder checked, while
+  **Folder check** is scrolled out of view, and what a job is doing, while
+  **Your files** is: its progress bar, and its step, such as "Upscaling
+  images 2x into the PNG and JPG folders" or "Saving the sheets in
+  ---Ready---", then how it ended, with **See your files**. Starting a job no
+  longer scrolls the page down to **Your files**.
+- One bundle's preview sheets and cover run in the background too, so they
+  show their progress (`POST /api/jobs/runs/generate`,
+  `POST /api/jobs/runs/generate-cover-collage`).
 
 ### Fixed
+- **Folder check** and **Your files** stay in view beside their steps on a
+  wide window, as they were meant to: a later style made them scroll away.
+  Taller than the window, they scroll inside.
 - **PNGs read as the DPI asked for**, as JPGs do. A PNG holds whole pixels per
   metre, and 300 DPI was held as 299.9994: 299 in programs that drop the
   decimals. It is now rounded up, to read as 300.02. A PNG copied at the same
