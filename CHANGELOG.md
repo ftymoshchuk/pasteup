@@ -29,6 +29,18 @@ All notable changes to Pasteup are recorded here. The format follows
 - **Chalkboard theme** is back: a dark theme from the button in the header,
   remembered for next time. Until you pick one, the page follows your
   system's light or dark setting.
+- **Listing images go to**, in step 3: a folder of their own for preview
+  sheets, covers and print sheets, such as `---Ready---`, while resized images
+  go in **Saves to**. With one folder for everything, the sheets and cover
+  made after an upscale went in with the upscaled images. Remembered for the
+  folder scanned; empty, everything goes in **Saves to** as before.
+
+### Fixed
+- **PNGs read as the DPI asked for**, as JPGs do. A PNG holds whole pixels per
+  metre, and 300 DPI was held as 299.9994: 299 in programs that drop the
+  decimals. It is now rounded up, to read as 300.02. A PNG copied at the same
+  size also had its EXIF resolution left at 72, which some programs show; it
+  is now set too.
 
 ## [0.6.0] - 2026-12-08
 

@@ -7,11 +7,7 @@ const GENERATION_MODES = {
     inputLabel: "Bundle folder",
     outputLabel: "Saves to",
     endpoint: "/api/jobs/generate",
-    payload: () => ({
-      folder_path: readWorkingFolderPath(),
-      output_path: outputFolderEl.value.trim(),
-      ...readCommonGenerationSettings(),
-    }),
+    payload: () => readSingleFolderPayload(),
     statusMessage: "Making preview sheets…",
     buttonText: "Make preview sheets",
     helpText: "Point Pasteup at the folder that holds one bundle's images.",
@@ -46,6 +42,7 @@ const folderStepCopyEl = document.getElementById("folder-step-copy");
 const outputStepCopyEl = document.getElementById("output-step-copy");
 const inputFolderEl = document.getElementById("input-folder");
 const outputFolderEl = document.getElementById("output-folder");
+const listingFolderEl = document.getElementById("listing-folder");
 const pageWidthEl = document.getElementById("page-width");
 const pageHeightEl = document.getElementById("page-height");
 const gapEl = document.getElementById("gap");
@@ -123,6 +120,7 @@ const videoSettingsEl = document.getElementById("video-settings");
 const backgroundCleanSettingsEl = document.getElementById("background-clean-settings");
 const browseFolderButton = document.getElementById("browse-folder-button");
 const browseOutputButton = document.getElementById("browse-output-button");
+const browseListingButton = document.getElementById("browse-listing-button");
 // Only on the page where Pasteup can open folders for this browser.
 const openOutputButton = document.getElementById("open-output-button");
 const folderBrowserEl = document.getElementById("folder-browser");
@@ -571,8 +569,10 @@ function hasValidatedBatchSelection() {
 
 
 function setAvailableSubfolders(subfolders) {
+  // Where listing images go is no bundle, as "Saves to" isn't.
+  const listingPath = listingFolderEl?.value.trim();
   generationState.availableSubfolders = Array.isArray(subfolders)
-    ? subfolders.map(normalizeSubfolderOption).filter(Boolean)
+    ? subfolders.map(normalizeSubfolderOption).filter((subfolder) => subfolder && subfolder.fullPath !== listingPath)
     : [];
   setSelectedBatchFolders(generationState.selectedBatchFolders);
 }
@@ -588,7 +588,7 @@ function setOutputDerivationSourceFolder(folderPath) {
 function readSingleFolderPayload() {
   return {
     folder_path: readWorkingFolderPath(),
-    output_path: outputFolderEl.value.trim(),
+    output_path: readListingOutputPath(),
     ...readCommonGenerationSettings(),
   };
 }
@@ -598,7 +598,7 @@ function readBatchFolderPayload() {
 
   return {
     parent_folder_path: inputFolderEl.value.trim(),
-    created_output_root_path: outputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
     selected_subfolders: selectedSubfolderPaths,
     ...readCommonGenerationSettings(),
   };
@@ -624,7 +624,7 @@ function readSelectedCoverCollageImages() {
     : null;
 }
 
-function readCoverCollagePayload(folderPath = readWorkingFolderPath(), outputPath = outputFolderEl.value.trim()) {
+function readCoverCollagePayload(folderPath = readWorkingFolderPath(), outputPath = readListingOutputPath()) {
   const commonSettings = readCommonGenerationSettings();
   return {
     folder_path: folderPath,
@@ -645,7 +645,7 @@ function buildBatchCoverCollagePayload() {
   const commonSettings = readCommonGenerationSettings();
   return {
     parent_folder_path: inputFolderEl.value.trim(),
-    created_output_root_path: outputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
     selected_subfolders: getSelectedBatchFolderPaths(),
     page_width: commonSettings.page_width,
     page_height: commonSettings.page_height,
@@ -734,7 +734,7 @@ function readPrintSheetsOptions() {
 function readPrintSheetsPayload() {
   return {
     folder_path: readWorkingFolderPath(),
-    output_path: outputFolderEl.value.trim(),
+    output_path: readListingOutputPath(),
     ...readPrintSheetsOptions(),
   };
 }
@@ -742,7 +742,7 @@ function readPrintSheetsPayload() {
 function buildBatchPrintSheetsPayload() {
   return {
     parent_folder_path: inputFolderEl.value.trim(),
-    created_output_root_path: outputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
     selected_subfolders: getSelectedBatchFolderPaths(),
     ...readPrintSheetsOptions(),
   };
@@ -848,6 +848,7 @@ function syncDerivedOutputPath() {
   const sourceFolderPath = readOutputSourceFolder();
   outputFolderEl.value = rememberedOutputFor(sourceFolderPath) || buildDerivedOutputPath(sourceFolderPath);
   updateOpenOutputButton();
+  syncListingOutputPath();
 }
 
 // "Saves to" is a ---Created--- folder beside the folder scanned, unless
@@ -887,6 +888,64 @@ function rememberOutputFor(sourceFolderPath, outputPath) {
     localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));
   } catch {
     // Storage turned off.
+  }
+}
+
+// Listing images (sheets, covers, print sheets) can go elsewhere than the
+// resized images: a seller upscales into -Done- and lists from ---Ready---.
+// Empty, they go in "Saves to" with everything else. Remembered as "Saves to"
+// is, for the folder scanned in its mode.
+const LISTING_TO_STORAGE_KEY = "pasteup:listing-to";
+
+function readListingOutputPath() {
+  return listingFolderEl?.value.trim() || outputFolderEl.value.trim();
+}
+
+function syncListingOutputPath() {
+  if (!listingFolderEl) {
+    return;
+  }
+  const key = `${generationState.mode}:${readOutputSourceFolder()}`;
+  const remembered = readStoredMap(LISTING_TO_STORAGE_KEY)[key];
+  listingFolderEl.value = readOutputSourceFolder() && typeof remembered === "string" ? remembered : "";
+}
+
+async function applyChosenListingFolder() {
+  const sourceFolderPath = readOutputSourceFolder();
+  if (sourceFolderPath) {
+    const remembered = readStoredMap(LISTING_TO_STORAGE_KEY);
+    const key = `${generationState.mode}:${sourceFolderPath}`;
+    const listingPath = listingFolderEl.value.trim();
+    if (listingPath) {
+      remembered[key] = listingPath;
+    } else {
+      delete remembered[key];
+    }
+    try {
+      localStorage.setItem(LISTING_TO_STORAGE_KEY, JSON.stringify(remembered));
+    } catch {
+      // Storage turned off.
+    }
+  }
+
+  // A folder of bundles lists the folders inside it apart from where results
+  // go, so a list that offers this one as a bundle is made again without it.
+  const listingPath = listingFolderEl.value.trim();
+  if (
+    generationState.mode === "batch"
+    && generationState.batchParentScanComplete
+    && generationState.availableSubfolders.some((subfolder) => subfolder.fullPath === listingPath)
+  ) {
+    await runExclusive(scanFolderAndCheckBundles);
+  }
+}
+
+function readStoredMap(storageKey) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || "{}");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
   }
 }
 
@@ -1200,7 +1259,7 @@ function updateOutputActionState() {
     printButton.classList.toggle("primary-button", printReady);
     printButton.classList.toggle("secondary-button", !printReady);
   }
-  [scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {
+  [scanButton, batchScanButton, browseFolderButton, browseOutputButton, browseListingButton].forEach((button) => {
     if (button) {
       button.disabled = generationState.busy;
     }
@@ -2408,7 +2467,8 @@ const folderBrowserState = {
   breadcrumbs: [],
   // Where browsing got to last time, to start from when no path is typed.
   lastPath: "",
-  // The field the chosen folder goes to: "input", or "output" for "Saves to".
+  // The field the chosen folder goes to: "input", "output" for "Saves to",
+  // or "listing" for where listing images go.
   target: "input",
   // Only the latest listing is drawn, so a slow one can't replace a newer one.
   requestId: 0,
@@ -2435,16 +2495,23 @@ function openFolderBrowser(target = "input") {
 }
 
 function describeFolderToChoose(target) {
-  return target === "output"
-    ? "Choose where results are saved"
-    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+  if (target === "output") {
+    return "Choose where results are saved";
+  }
+  if (target === "listing") {
+    return "Choose where listing images go";
+  }
+  return `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
 }
 
 // A typed path is where browsing starts, so it works as a shortcut too. One
 // not made yet, as a ---Created--- folder may not be, opens the nearest folder
 // above it that is.
 function folderToStartFrom(target) {
-  const typedPath = target === "output" ? outputFolderEl.value.trim() : readMainInputFolderPath();
+  const typedPath = {
+    output: outputFolderEl.value.trim(),
+    listing: readListingOutputPath(),
+  }[target] ?? readMainInputFolderPath();
   return typedPath || folderBrowserState.lastPath;
 }
 
@@ -2510,7 +2577,7 @@ function renderFolderBrowser(listing, focusPath = "") {
 
   // Where results are saved may not be made yet, as a ---Created--- folder
   // isn't until the first save: that is no problem to warn about.
-  const notMadeYet = folderBrowserState.target === "output" && listing.missing;
+  const notMadeYet = folderBrowserState.target !== "input" && listing.missing;
   showFolderBrowserNotice(notMadeYet ? "" : listing.message || "");
   folderBrowserStatusEl.textContent = describeFolderContents(listing.image_count ?? 0, folders.length);
   folderBrowserChooseButton.disabled = false;
@@ -2634,6 +2701,15 @@ function showFolderWindowStatus(message, { isError = false } = {}) {
 // bundle folder is then scanned, and a "Saves to" folder remembered.
 async function useChosenFolder(target, chosenPath) {
   showFolderWindowStatus("");
+  if (target === "listing") {
+    listingFolderEl.value = chosenPath;
+    listingFolderEl.scrollLeft = listingFolderEl.scrollWidth;
+    await applyChosenListingFolder();
+    if (document.activeElement === document.body) {
+      browseListingButton?.focus();
+    }
+    return;
+  }
   if (target === "output") {
     outputFolderEl.value = chosenPath;
     outputFolderEl.scrollLeft = outputFolderEl.scrollWidth;
@@ -2662,6 +2738,7 @@ async function useChosenFolder(target, chosenPath) {
 
 browseFolderButton?.addEventListener("click", () => browseForFolder("input"));
 browseOutputButton?.addEventListener("click", () => browseForFolder("output"));
+browseListingButton?.addEventListener("click", () => browseForFolder("listing"));
 
 // A click in a folder's field opens the folder window too, as Browse… beside it
 // does: a path is seldom something to type. Only a click that moves focus into
@@ -2684,6 +2761,7 @@ function browseOnClickInto(fieldEl, target) {
 
 browseOnClickInto(inputFolderEl, "input");
 browseOnClickInto(outputFolderEl, "output");
+browseOnClickInto(listingFolderEl, "listing");
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 
@@ -3308,4 +3386,5 @@ inputFolderEl?.addEventListener("change", () => {
   resetCoverCollageIncludeList();
 });
 outputFolderEl?.addEventListener("change", applyChosenOutputFolder);
+listingFolderEl?.addEventListener("change", applyChosenListingFolder);
 outputFolderEl?.addEventListener("input", updateOpenOutputButton);

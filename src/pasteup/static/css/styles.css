@@ -855,6 +855,10 @@ select:disabled {
   min-width: 0;
 }
 
+.field--listing {
+  margin: 1.1rem 0 0.4rem;
+}
+
 .field--watermark {
   margin-top: 1rem;
   max-width: 26rem;

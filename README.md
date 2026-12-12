@@ -232,6 +232,9 @@ Behavior defaults:
 - Output folder: a `---Created---` folder next to the folder scanned, unless
   another is chosen in **Saves to**. The page remembers that choice for the
   folder scanned.
+- Listing images (preview sheets, covers and print sheets) go in **Saves to**
+  too, unless another folder is chosen in step 3's **Listing images go to**,
+  also remembered for the folder scanned.
 
 ---
 
@@ -846,7 +849,9 @@ during a batch goes back to showing its progress.
    alike, and DPI to resized images too. **Watermark** puts your text in the
    corner of every sheet and cover; Pasteup remembers it. **Clean up white backgrounds** can
    make near-white backgrounds pure white or transparent.
-4. **Make your images.**
+4. **Make your images.** They go in **Saves to**, or in the folder chosen in
+   **Listing images go to**: upscale into `-Done-` and make listing images
+   into `---Ready---` from one scan.
    - **Preview sheets:** every image (`POST /api/jobs/generate`, or
      `POST /api/jobs/generate-all-folders` for many bundles), as a
      **Showcase**, side by side filling each sheet, up to **Most images a
