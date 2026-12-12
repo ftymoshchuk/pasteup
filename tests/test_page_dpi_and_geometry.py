@@ -15,7 +15,7 @@ from pasteup.services.exporter import export_pages
 
 def _round_dpi(image: Image.Image) -> tuple[int, int]:
     """PNG stores resolution as integer pixels-per-metre, so 300 round-trips
-    as 299.9994. Compare the rounded value rather than the raw float."""
+    as 300.0248. Compare the rounded value rather than the raw float."""
     dpi = image.info.get("dpi")
     assert dpi is not None, "export carried no DPI metadata"
     return (round(dpi[0]), round(dpi[1]))

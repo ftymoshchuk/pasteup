@@ -30,7 +30,7 @@ from typing import Callable, Mapping, Sequence
 from PIL import Image
 
 from mullion import flatten_onto, open_path, validate_dpi
-from pasteup.services.dpi_stamp import format_of, with_dpi
+from pasteup.services.dpi_stamp import format_of, png_dpi, with_dpi
 from pasteup.services.image_facts import read_image_facts
 
 logger = logging.getLogger(__name__)
@@ -274,13 +274,14 @@ def _output_path(summary: UpscaleSummary, stem: str, image_format: str) -> Path:
 def _save(image: Image.Image, summary: UpscaleSummary, stem: str, dpi: int | None, image_format: str) -> str:
     path = _output_path(summary, stem, image_format)
     # No DPI to write leaves the file without one, as its source was.
-    resolution = {"dpi": (dpi, dpi)} if dpi is not None else {}
     if image_format == "png":
         # Not optimize=True, as the exporter's pages are: on a 4x upscale it
         # tripled the time for a file no smaller.
+        resolution = {"dpi": (png_dpi(dpi),) * 2} if dpi is not None else {}
         image.save(path, format="PNG", compress_level=6, **resolution)
     else:
         # JPEG has no transparency; the same settings as exported pages.
+        resolution = {"dpi": (dpi, dpi)} if dpi is not None else {}
         jpg_image = image if image.mode == "RGB" else flatten_onto(image)
         jpg_image.save(path, format="JPEG", quality=95, optimize=True, subsampling=0, **resolution)
     return str(path)

@@ -8,6 +8,7 @@ from typing import Literal, Sequence
 from PIL import Image
 
 from mullion import DEFAULT_DPI, validate_dpi
+from pasteup.services.dpi_stamp import png_dpi
 
 
 ExportFormat = Literal["PNG", "JPG"]
@@ -49,7 +50,8 @@ def _save_image(
             format="PNG",
             optimize=True,
             compress_level=6,
-            dpi=resolution,
+            # Rounded up, so the page reads as at least its DPI (see dpi_stamp).
+            dpi=(png_dpi(dpi),) * 2,
         )
         return
 

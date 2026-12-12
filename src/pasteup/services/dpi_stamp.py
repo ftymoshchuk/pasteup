@@ -5,11 +5,20 @@ loses quality for a JPEG, and drops whatever Pillow doesn't carry over (colour
 profiles, text, a Photoshop file's own data). So only the bytes that hold the
 resolution are changed, and everything else in the file is kept as it was.
 
-A PNG holds its resolution in one pHYs chunk. A JPEG can hold it in three places,
-and different programs read different ones: the JFIF header (most viewers and
-Pillow), the EXIF resolution (cameras, macOS), and Photoshop's own resolution
-block. Each that is there is set. A JPEG without a JFIF header gets one; EXIF
-and Photoshop resolutions are only changed where the file already has them.
+A PNG holds its resolution in a pHYs chunk, and may hold it again in EXIF (an
+eXIf chunk, as Photoshop, Canva and phones write). A JPEG can hold it in three
+places: the JFIF header (most viewers and Pillow), the EXIF resolution
+(cameras, macOS), and Photoshop's own resolution block. Different programs
+read different ones, so each that is there is set: a PNG copied with only its
+pHYs changed still said 72 DPI wherever EXIF was read. A PNG without pHYs gets
+one, and a JPEG without a JFIF header gets one; EXIF and Photoshop resolutions
+are only changed where the file already has them.
+
+pHYs counts pixels per metre, a whole number, so no DPI is held exactly. The
+nearest, 11811 for 300 DPI, reads back as 299.9994: 299 in programs that drop
+the decimals, and short of an "at least 300 DPI" check. Pasteup rounds up
+instead (``png_pixels_per_metre``), so a PNG reads as a hair over the DPI asked
+for, 300.02, which rounded or cut is 300.
 """
 
 from __future__ import annotations
@@ -40,6 +49,18 @@ def format_of(data: bytes) -> str | None:
     return None
 
 
+def png_pixels_per_metre(dpi: int) -> int:
+    """The pixels per metre a PNG holds for ``dpi``: rounded up, so it reads
+    back as ``dpi`` or a hair over, never under."""
+    return -(-dpi * 10_000 // 254)
+
+
+def png_dpi(dpi: int) -> float:
+    """The DPI to give Pillow when saving a PNG, for the file to hold
+    ``png_pixels_per_metre(dpi)``: Pillow rounds what it is given to the nearest."""
+    return png_pixels_per_metre(dpi) * _METRES_PER_INCH
+
+
 def with_dpi(data: bytes, dpi: int) -> bytes | None:
     """``data`` with its DPI set to ``dpi`` and its pixels untouched, or None when
     it isn't a PNG or JPEG laid out as this can follow."""
@@ -52,8 +73,9 @@ def with_dpi(data: bytes, dpi: int) -> bytes | None:
 
 def _png_with_dpi(data: bytes, dpi: int) -> bytes | None:
     # Every chunk is kept but pHYs, which is written again just after IHDR, as
-    # the specification wants it before the image data.
-    pixels_per_metre = int(dpi / _METRES_PER_INCH + 0.5)
+    # the specification wants it before the image data, and eXIf, whose
+    # resolution is set.
+    pixels_per_metre = png_pixels_per_metre(dpi)
     phys = _png_chunk(b"pHYs", struct.pack(">IIB", pixels_per_metre, pixels_per_metre, 1))
     parts = [PNG_SIGNATURE]
     position = len(PNG_SIGNATURE)
@@ -64,7 +86,12 @@ def _png_with_dpi(data: bytes, dpi: int) -> bytes | None:
         end = position + 12 + length
         if end > len(data):
             return None
-        if kind != b"pHYs":
+        if kind == b"eXIf":
+            # The chunk's body is EXIF's TIFF data as it is in a JPEG, after "Exif\0\0".
+            body = bytearray(data[position + 8 : end - 4])
+            _set_exif_dpi(body, 0, len(body), dpi)
+            parts.append(_png_chunk(kind, bytes(body)))
+        elif kind != b"pHYs":
             parts.append(data[position:end])
         if kind == b"IHDR":
             parts.append(phys)
