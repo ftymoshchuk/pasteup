@@ -874,6 +874,9 @@ during a batch goes back to showing its progress.
    path on the clipboard, and **Open** shows the folder in Finder or File
    Explorer.
 
+The **Chalkboard** button switches to a dark theme, and the choice is
+remembered. Until you pick one, the page follows your system setting.
+
 ---
 
 ## Known Constraints

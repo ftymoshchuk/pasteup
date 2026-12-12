@@ -26,6 +26,9 @@ All notable changes to Pasteup are recorded here. The format follows
   are never marked. The app Pasteup grew out of stamped one shop's name on
   its grid pages; this is the seller's own. (`watermark` on the sheet and
   cover requests)
+- **Chalkboard theme** is back: a dark theme from the button in the header,
+  remembered for next time. Until you pick one, the page follows your
+  system's light or dark setting.
 
 ## [0.6.0] - 2026-12-08
 

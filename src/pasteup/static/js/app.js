@@ -1,3 +1,4 @@
+const THEME_STORAGE_KEY = "pasteup-theme";
 // Matches IMAGES_PER_PAGE in services/image_batcher.py: a sheet is a 4 x 3 grid.
 const IMAGES_PER_SHEET = 12;
 const PART_FILLED_OPTION = "“Include a part-filled last page”";
@@ -16,8 +17,8 @@ const GENERATION_MODES = {
     helpText: "Point Pasteup at the folder that holds one bundle's images.",
     modeStepCopy: "Counts your images and checks they can be read.",
     folderStepCopy: "Results go in a ---Created--- folder next to it, or in another folder you choose.",
-    outputStepCopy: "Preview sheets of every image, or a cover for the listing.",
-    outputHintReady: "Ready! Make preview sheets or a cover.",
+    outputStepCopy: "Preview sheets of every image, a cover for the listing, or print sheets to sell.",
+    outputHintReady: "Ready! Make preview sheets, a cover or print sheets.",
   },
   batch: {
     inputLabel: "Folder of bundles",
@@ -31,7 +32,7 @@ const GENERATION_MODES = {
     helpText: "Point Pasteup at a folder with one folder inside per bundle.",
     modeStepCopy: "Lists the bundle folders inside and checks each one.",
     folderStepCopy: "Each bundle gets a folder of its own inside a ---Created--- folder next to it, or inside another folder you choose.",
-    outputStepCopy: "Preview sheets or a cover for every bundle you checked.",
+    outputStepCopy: "Preview sheets, a cover or print sheets for every bundle you checked.",
     outputHintReady: "Ready! Make images for the checked bundles.",
   },
 };
@@ -103,6 +104,8 @@ const upscaleButton = document.getElementById("upscale-button");
 const printButton = document.getElementById("print-button");
 const outputActionsSectionEl = document.getElementById("output-actions-section");
 const outputActionsHintEl = document.getElementById("output-actions-hint");
+const themeToggleButton = document.getElementById("theme-toggle");
+const themeToggleLabelEl = themeToggleButton?.querySelector(".theme-toggle__label");
 const scanResultEl = document.getElementById("scan-result");
 const generationResultEl = document.getElementById("generation-result");
 const subfolderSectionEl = document.getElementById("subfolder-picker-section");
@@ -1326,6 +1329,30 @@ function applyGenerationMode() {
   recomputeStepFiveState();
 }
 
+function setTheme(theme, { remember = true } = {}) {
+  const resolvedTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = resolvedTheme;
+  if (remember) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
+    } catch {
+      // Storage can be off (private windows); the choice then lasts this visit.
+    }
+  }
+
+  const nextThemeName = resolvedTheme === "dark" ? "Paper" : "Chalkboard";
+  if (themeToggleLabelEl) {
+    themeToggleLabelEl.textContent = nextThemeName;
+  }
+  themeToggleButton?.setAttribute("aria-label", `Switch to the ${nextThemeName.toLowerCase()} theme`);
+}
+
+function restoreTheme() {
+  // The script in <head> already applied the saved or the system theme; only
+  // sync the button, and do not save, so an unchosen theme keeps following the system.
+  setTheme(document.documentElement.dataset.theme, { remember: false });
+}
+
 function resetScanReadyState() {
   generationState.singleFolderReady = false;
   if (generationState.mode === "batch") {
@@ -2100,6 +2127,11 @@ generationModeEls.forEach((modeEl) => {
 });
 
 backgroundCleanModeEl?.addEventListener("change", updateBackgroundCleanControls);
+
+themeToggleButton?.addEventListener("click", () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(nextTheme);
+});
 
 // Opens a folder in Finder, File Explorer or the desktop's file manager, and
 // says why not when it can't: as for a "Saves to" folder not made yet.
@@ -3249,6 +3281,7 @@ async function showVersionStatus() {
   messageEl.textContent = data.message;
 }
 
+restoreTheme();
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
 updateSheetLayoutControls();
