@@ -1,3 +1,4 @@
+const THEME_STORAGE_KEY = "pasteup-theme";
 // Matches IMAGES_PER_PAGE in services/image_batcher.py: a sheet is a 4 x 3 grid.
 const IMAGES_PER_SHEET = 12;
 const PART_FILLED_OPTION = "“Include a part-filled last page”";
@@ -6,18 +7,16 @@ const GENERATION_MODES = {
     inputLabel: "Bundle folder",
     outputLabel: "Saves to",
     endpoint: "/api/jobs/generate",
-    payload: () => ({
-      folder_path: readWorkingFolderPath(),
-      output_path: outputFolderEl.value.trim(),
-      ...readCommonGenerationSettings(),
-    }),
+    // In the background, so the status bar can say what it is doing.
+    runEndpoint: "/api/jobs/runs/generate",
+    payload: () => readSingleFolderPayload(),
     statusMessage: "Making preview sheets…",
     buttonText: "Make preview sheets",
     helpText: "Point Pasteup at the folder that holds one bundle's images.",
     modeStepCopy: "Counts your images and checks they can be read.",
     folderStepCopy: "Results go in a ---Created--- folder next to it, or in another folder you choose.",
-    outputStepCopy: "Preview sheets of every image, or a cover for the listing.",
-    outputHintReady: "Ready! Make preview sheets or a cover.",
+    outputStepCopy: "Preview sheets of every image, a cover for the listing, or print sheets to sell.",
+    outputHintReady: "Ready! Make preview sheets, a cover or print sheets.",
   },
   batch: {
     inputLabel: "Folder of bundles",
@@ -31,7 +30,7 @@ const GENERATION_MODES = {
     helpText: "Point Pasteup at a folder with one folder inside per bundle.",
     modeStepCopy: "Lists the bundle folders inside and checks each one.",
     folderStepCopy: "Each bundle gets a folder of its own inside a ---Created--- folder next to it, or inside another folder you choose.",
-    outputStepCopy: "Preview sheets or a cover for every bundle you checked.",
+    outputStepCopy: "Preview sheets, a cover or print sheets for every bundle you checked.",
     outputHintReady: "Ready! Make images for the checked bundles.",
   },
 };
@@ -45,6 +44,7 @@ const folderStepCopyEl = document.getElementById("folder-step-copy");
 const outputStepCopyEl = document.getElementById("output-step-copy");
 const inputFolderEl = document.getElementById("input-folder");
 const outputFolderEl = document.getElementById("output-folder");
+const listingFolderEl = document.getElementById("listing-folder");
 const pageWidthEl = document.getElementById("page-width");
 const pageHeightEl = document.getElementById("page-height");
 const gapEl = document.getElementById("gap");
@@ -73,6 +73,7 @@ const coverShuffleButton = document.getElementById("cover-shuffle-button");
 const coverCollageIncludeListEl = document.getElementById("cover-collage-include-list");
 const pageUnitEl = document.getElementById("page-unit");
 const dpiEl = document.getElementById("dpi");
+const watermarkEl = document.getElementById("watermark");
 const backgroundCleanModeEl = document.getElementById("background-clean-mode");
 const backgroundToleranceEl = document.getElementById("background-tolerance");
 const backgroundFeatherEl = document.getElementById("background-feather");
@@ -86,14 +87,24 @@ const sheetsCopyEl = document.getElementById("sheets-copy");
 const upscaleScaleEl = document.getElementById("upscale-scale");
 const upscaleSaveAsEl = document.getElementById("upscale-save-as");
 const upscaleDpiEl = document.getElementById("upscale-dpi");
+const printPaperEls = document.querySelectorAll('input[name="print-paper"]');
+const printDpiEl = document.getElementById("print-dpi");
+const printMarginEl = document.getElementById("print-margin");
+const printGapEl = document.getElementById("print-gap");
+const printUnitEl = document.getElementById("print-unit");
+const printCutLinesEl = document.getElementById("print-cut-lines");
+const printNoteEl = document.getElementById("print-note");
 const quickJobsSectionEl = document.getElementById("quick-jobs-section");
 
 const scanButton = document.getElementById("scan-button");
 const generateButton = document.getElementById("generate-button");
 const coverCollageButton = document.getElementById("cover-collage-button");
 const upscaleButton = document.getElementById("upscale-button");
+const printButton = document.getElementById("print-button");
 const outputActionsSectionEl = document.getElementById("output-actions-section");
 const outputActionsHintEl = document.getElementById("output-actions-hint");
+const themeToggleButton = document.getElementById("theme-toggle");
+const themeToggleLabelEl = themeToggleButton?.querySelector(".theme-toggle__label");
 const scanResultEl = document.getElementById("scan-result");
 const generationResultEl = document.getElementById("generation-result");
 const subfolderSectionEl = document.getElementById("subfolder-picker-section");
@@ -111,6 +122,7 @@ const videoSettingsEl = document.getElementById("video-settings");
 const backgroundCleanSettingsEl = document.getElementById("background-clean-settings");
 const browseFolderButton = document.getElementById("browse-folder-button");
 const browseOutputButton = document.getElementById("browse-output-button");
+const browseListingButton = document.getElementById("browse-listing-button");
 // Only on the page where Pasteup can open folders for this browser.
 const openOutputButton = document.getElementById("open-output-button");
 const folderBrowserEl = document.getElementById("folder-browser");
@@ -236,14 +248,11 @@ function setBusy(isBusy) {
 }
 
 // Each result card sits beside its step on wide screens and below it on narrow
-// ones, where it can be out of view; bring the one about to change into view.
+// ones, where it can be out of view: the status bar's buttons bring it back.
 function revealResult(container) {
   const panel = container.closest(".result-panel") || container;
-  const { top } = panel.getBoundingClientRect();
-  if (top < 0 || top > window.innerHeight * 0.75) {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-  }
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
 }
 
 function fileName(path) {
@@ -255,10 +264,40 @@ function fileName(path) {
 // than spreading everything, can pick these up without also sending video keys
 // their endpoint does not accept.
 function readOutputQualitySettings() {
-  const backgroundCleanMode = backgroundCleanModeEl?.value || "off";
   return {
     page_unit: pageUnitEl?.value || "px",
     dpi: Number(dpiEl?.value) || 300,
+    watermark: watermarkEl?.value.trim() ?? "",
+    ...readBackgroundCleanSettings(),
+  };
+}
+
+// The watermark is usually the shop's name, so it is kept for next time.
+const WATERMARK_STORAGE_KEY = "pasteup:watermark";
+
+function restoreWatermark() {
+  try {
+    const saved = localStorage.getItem(WATERMARK_STORAGE_KEY);
+    if (watermarkEl && saved && !watermarkEl.value) {
+      watermarkEl.value = saved;
+    }
+  } catch {
+    // Storage turned off: the field starts empty.
+  }
+}
+
+function rememberWatermark() {
+  try {
+    localStorage.setItem(WATERMARK_STORAGE_KEY, watermarkEl?.value.trim() ?? "");
+  } catch {
+    // Without storage, it is typed again next time.
+  }
+}
+
+// Print sheets take the clean-up from step 2, but not its page size or DPI.
+function readBackgroundCleanSettings() {
+  const backgroundCleanMode = backgroundCleanModeEl?.value || "off";
+  return {
     background_clean_mode: backgroundCleanMode,
     // Hidden while cleaning is off, so only sent when it is on: a value left
     // out of range in a hidden field must not fail the request.
@@ -529,8 +568,10 @@ function hasValidatedBatchSelection() {
 
 
 function setAvailableSubfolders(subfolders) {
+  // Where listing images go is no bundle, as "Saves to" isn't.
+  const listingPath = listingFolderEl?.value.trim();
   generationState.availableSubfolders = Array.isArray(subfolders)
-    ? subfolders.map(normalizeSubfolderOption).filter(Boolean)
+    ? subfolders.map(normalizeSubfolderOption).filter((subfolder) => subfolder && subfolder.fullPath !== listingPath)
     : [];
   setSelectedBatchFolders(generationState.selectedBatchFolders);
 }
@@ -546,7 +587,7 @@ function setOutputDerivationSourceFolder(folderPath) {
 function readSingleFolderPayload() {
   return {
     folder_path: readWorkingFolderPath(),
-    output_path: outputFolderEl.value.trim(),
+    output_path: readListingOutputPath(),
     ...readCommonGenerationSettings(),
   };
 }
@@ -556,7 +597,7 @@ function readBatchFolderPayload() {
 
   return {
     parent_folder_path: inputFolderEl.value.trim(),
-    created_output_root_path: outputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
     selected_subfolders: selectedSubfolderPaths,
     ...readCommonGenerationSettings(),
   };
@@ -582,7 +623,7 @@ function readSelectedCoverCollageImages() {
     : null;
 }
 
-function readCoverCollagePayload(folderPath = readWorkingFolderPath(), outputPath = outputFolderEl.value.trim()) {
+function readCoverCollagePayload(folderPath = readWorkingFolderPath(), outputPath = readListingOutputPath()) {
   const commonSettings = readCommonGenerationSettings();
   return {
     folder_path: folderPath,
@@ -603,7 +644,7 @@ function buildBatchCoverCollagePayload() {
   const commonSettings = readCommonGenerationSettings();
   return {
     parent_folder_path: inputFolderEl.value.trim(),
-    created_output_root_path: outputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
     selected_subfolders: getSelectedBatchFolderPaths(),
     page_width: commonSettings.page_width,
     page_height: commonSettings.page_height,
@@ -653,6 +694,101 @@ function buildBatchUpscalePayload() {
   };
 }
 
+
+// Print sheets: a PDF per paper, every image at its real size.
+const PAPER_NAMES = { letter: "US Letter", a4: "A4" };
+// What Etsy takes for one file of a digital download.
+const ETSY_MAX_FILE_BYTES = 20 * 1000 * 1000;
+const PRINT_SPACING_DEFAULTS = { in: { margin: 0.25, gap: 0.125 }, mm: { margin: 6, gap: 3 } };
+
+function readPrintPapers() {
+  return [...printPaperEls].filter((el) => el.checked).map((el) => el.value);
+}
+
+// The DPI every image prints at, or null to use each file's own.
+function readPrintDpi() {
+  const typed = printDpiEl?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
+// Empty sends null, for the server's default in the unit chosen.
+function readPrintLength(field) {
+  const typed = field?.value.trim() ?? "";
+  return typed === "" ? null : Number(typed);
+}
+
+function readPrintSheetsOptions() {
+  return {
+    papers: readPrintPapers(),
+    dpi: readPrintDpi(),
+    unit: printUnitEl?.value === "mm" ? "mm" : "in",
+    margin: readPrintLength(printMarginEl),
+    gap: readPrintLength(printGapEl),
+    cut_lines: Boolean(printCutLinesEl?.checked),
+    print_note: Boolean(printNoteEl?.checked),
+    ...readBackgroundCleanSettings(),
+  };
+}
+
+function readPrintSheetsPayload() {
+  return {
+    folder_path: readWorkingFolderPath(),
+    output_path: readListingOutputPath(),
+    ...readPrintSheetsOptions(),
+  };
+}
+
+function buildBatchPrintSheetsPayload() {
+  return {
+    parent_folder_path: inputFolderEl.value.trim(),
+    created_output_root_path: readListingOutputPath(),
+    selected_subfolders: getSelectedBatchFolderPaths(),
+    ...readPrintSheetsOptions(),
+  };
+}
+
+function validatePrintSettings() {
+  if (readPrintPapers().length === 0) {
+    reportSettingsProblem("Choose US Letter, A4 or both.", printPaperEls[0]);
+    return false;
+  }
+
+  const dpi = readPrintDpi();
+  if (dpi !== null && (!Number.isInteger(dpi) || dpi <= 0 || dpi > 1200)) {
+    reportSettingsProblem("DPI must be a whole number from 1 to 1200, or empty to use each file's own.", printDpiEl);
+    return false;
+  }
+
+  for (const [field, name] of [[printMarginEl, "Margin"], [printGapEl, "Gap"]]) {
+    const length = readPrintLength(field);
+    if (length !== null && !(length >= 0 && length <= 100)) {
+      reportSettingsProblem(`${name} must be a number from 0 to 100, or empty for the usual.`, field);
+      return false;
+    }
+  }
+
+  return validateOutputQualitySettings();
+}
+
+// Margin and gap follow the unit: a default becomes the other unit's default,
+// anything else is converted.
+function convertPrintSpacing(fromUnit, toUnit) {
+  if (fromUnit === toUnit) {
+    return;
+  }
+  for (const [field, key] of [[printMarginEl, "margin"], [printGapEl, "gap"]]) {
+    const value = readPrintLength(field);
+    if (value === null || !Number.isFinite(value)) {
+      continue;
+    }
+    if (value === PRINT_SPACING_DEFAULTS[fromUnit][key]) {
+      field.value = String(PRINT_SPACING_DEFAULTS[toUnit][key]);
+    } else {
+      const converted = toUnit === "mm" ? value * 25.4 : value / 25.4;
+      field.value = String(Number(converted.toFixed(toUnit === "mm" ? 1 : 3)));
+    }
+  }
+}
 
 function splitFolderPath(folderPath) {
   if (typeof folderPath !== "string") {
@@ -711,6 +847,7 @@ function syncDerivedOutputPath() {
   const sourceFolderPath = readOutputSourceFolder();
   outputFolderEl.value = rememberedOutputFor(sourceFolderPath) || buildDerivedOutputPath(sourceFolderPath);
   updateOpenOutputButton();
+  syncListingOutputPath();
 }
 
 // "Saves to" is a ---Created--- folder beside the folder scanned, unless
@@ -750,6 +887,64 @@ function rememberOutputFor(sourceFolderPath, outputPath) {
     localStorage.setItem(SAVES_TO_STORAGE_KEY, JSON.stringify(remembered));
   } catch {
     // Storage turned off.
+  }
+}
+
+// Listing images (sheets, covers, print sheets) can go elsewhere than the
+// resized images: a seller upscales into -Done- and lists from ---Ready---.
+// Empty, they go in "Saves to" with everything else. Remembered as "Saves to"
+// is, for the folder scanned in its mode.
+const LISTING_TO_STORAGE_KEY = "pasteup:listing-to";
+
+function readListingOutputPath() {
+  return listingFolderEl?.value.trim() || outputFolderEl.value.trim();
+}
+
+function syncListingOutputPath() {
+  if (!listingFolderEl) {
+    return;
+  }
+  const key = `${generationState.mode}:${readOutputSourceFolder()}`;
+  const remembered = readStoredMap(LISTING_TO_STORAGE_KEY)[key];
+  listingFolderEl.value = readOutputSourceFolder() && typeof remembered === "string" ? remembered : "";
+}
+
+async function applyChosenListingFolder() {
+  const sourceFolderPath = readOutputSourceFolder();
+  if (sourceFolderPath) {
+    const remembered = readStoredMap(LISTING_TO_STORAGE_KEY);
+    const key = `${generationState.mode}:${sourceFolderPath}`;
+    const listingPath = listingFolderEl.value.trim();
+    if (listingPath) {
+      remembered[key] = listingPath;
+    } else {
+      delete remembered[key];
+    }
+    try {
+      localStorage.setItem(LISTING_TO_STORAGE_KEY, JSON.stringify(remembered));
+    } catch {
+      // Storage turned off.
+    }
+  }
+
+  // A folder of bundles lists the folders inside it apart from where results
+  // go, so a list that offers this one as a bundle is made again without it.
+  const listingPath = listingFolderEl.value.trim();
+  if (
+    generationState.mode === "batch"
+    && generationState.batchParentScanComplete
+    && generationState.availableSubfolders.some((subfolder) => subfolder.fullPath === listingPath)
+  ) {
+    await runExclusive(scanFolderAndCheckBundles);
+  }
+}
+
+function readStoredMap(storageKey) {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || "{}");
+    return stored && typeof stored === "object" ? stored : {};
+  } catch {
+    return {};
   }
 }
 
@@ -966,6 +1161,14 @@ function getUpscaleButtonLabel() {
   return bundles ? `Upscale ${bundles}` : "Upscale images";
 }
 
+function getPrintButtonLabel() {
+  const { selectedCount } = getBatchGenerationSelectionDetails();
+  if (generationState.mode === "batch" && selectedCount > 0) {
+    return `Make PDFs for ${pluralize(selectedCount, "bundle")}`;
+  }
+  return "Make print PDFs";
+}
+
 function getGenerationStatusMessage() {
   if (generationState.mode !== "batch") {
     return getSelectedGenerationModeConfig().statusMessage;
@@ -1036,6 +1239,9 @@ function updateOutputActionState() {
   generateButton.textContent = getGenerationButtonLabel();
   coverCollageButton.textContent = getCoverCollageButtonLabel();
   upscaleButton.textContent = getUpscaleButtonLabel();
+  if (printButton) {
+    printButton.textContent = getPrintButtonLabel();
+  }
   generateButton.disabled = !generationReady || generationState.busy;
   coverCollageButton.disabled = !coverCollageReady || generationState.busy;
   if (coverShuffleButton) {
@@ -1045,7 +1251,14 @@ function updateOutputActionState() {
     coverPreviewEl.hidden = true;
   }
   upscaleButton.disabled = !upscaleReady || generationState.busy;
-  [scanButton, batchScanButton, browseFolderButton, browseOutputButton].forEach((button) => {
+  // Like a cover, print sheets take every image as it is.
+  const printReady = coverCollageReady;
+  if (printButton) {
+    printButton.disabled = !printReady || generationState.busy;
+    printButton.classList.toggle("primary-button", printReady);
+    printButton.classList.toggle("secondary-button", !printReady);
+  }
+  [scanButton, batchScanButton, browseFolderButton, browseOutputButton, browseListingButton].forEach((button) => {
     if (button) {
       button.disabled = generationState.busy;
     }
@@ -1172,6 +1385,30 @@ function applyGenerationMode() {
   updateSubfolderControlVisibility();
   updatePreviewVideoControls();
   recomputeStepFiveState();
+}
+
+function setTheme(theme, { remember = true } = {}) {
+  const resolvedTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = resolvedTheme;
+  if (remember) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
+    } catch {
+      // Storage can be off (private windows); the choice then lasts this visit.
+    }
+  }
+
+  const nextThemeName = resolvedTheme === "dark" ? "Paper" : "Chalkboard";
+  if (themeToggleLabelEl) {
+    themeToggleLabelEl.textContent = nextThemeName;
+  }
+  themeToggleButton?.setAttribute("aria-label", `Switch to the ${nextThemeName.toLowerCase()} theme`);
+}
+
+function restoreTheme() {
+  // The script in <head> already applied the saved or the system theme; only
+  // sync the button, and do not save, so an unchosen theme keeps following the system.
+  setTheme(document.documentElement.dataset.theme, { remember: false });
 }
 
 function resetScanReadyState() {
@@ -1599,6 +1836,11 @@ function renderBatchFolderOutcomeSection(results, kind, scale) {
       return `${folderName}: ${outputFiles.length > 0 ? outputFiles.map(fileName).join(", ") : "cover made"}`;
     }
 
+    if (kind === "print") {
+      const pdfs = Array.isArray(result.pdfs) ? result.pdfs : [];
+      return `${folderName}: ${pdfs.map((pdf) => `${pdf.paper_name}, ${pluralize(pdf.pages, "page")}`).join("; ") || "no PDFs made"}`;
+    }
+
     if (kind === "upscale") {
       // An image missing from the upscaled set is worth a mention; one left
       // out for its name is not, as its twin gave both formats.
@@ -1630,13 +1872,14 @@ function renderBatchSummary(result, kind) {
   const bundleResults = Array.isArray(result.bundle_results) ? result.bundle_results : [];
   const isCover = kind === "cover";
   const isUpscale = kind === "upscale";
+  const isPrint = kind === "print";
   // A bundle counts as done when something was made for it.
-  const doneResults = bundleResults.filter((bundleResult) => (isUpscale
+  const doneResults = bundleResults.filter((bundleResult) => (isUpscale || isPrint
     ? bundleResult?.success && (bundleResult.total_images ?? 0) > 0
     : bundleResult?.success && (isCover || (bundleResult.pages_generated ?? 0) > 0)));
   const doneCount = doneResults.length;
   const totalCount = result.processed_folders ?? bundleResults.length;
-  const outputName = { cover: "covers", upscale: result.scale === 1 ? "images" : "upscaled images" }[kind] || "preview sheets";
+  const outputName = { cover: "covers", upscale: result.scale === 1 ? "images" : "upscaled images", print: "print sheets" }[kind] || "preview sheets";
   // The box may be unticked by now: a reload resets it while a batch runs on.
   const requestedPreviewVideo = kind === "sheets"
     && (Boolean(createPreviewVideoEl?.checked) || bundleResults.some((bundleResult) => bundleResult.video_created));
@@ -1647,6 +1890,13 @@ function renderBatchSummary(result, kind) {
     summaryRows = [
       { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
       { label: "Cover files", value: pluralize(doneResults.flatMap((bundleResult) => bundleResult.output_files ?? []).length, "file") },
+    ];
+  } else if (isPrint) {
+    const pdfs = doneResults.flatMap((bundleResult) => bundleResult.pdfs ?? []);
+    summaryRows = [
+      { label: "Bundles done", value: `${doneCount} of ${totalCount}` },
+      { label: "PDFs", value: pluralize(pdfs.length, "PDF") },
+      { label: "Images used", value: pluralize(sum("total_images"), "image") },
     ];
   } else if (isUpscale) {
     summaryRows = [
@@ -1673,10 +1923,15 @@ function renderBatchSummary(result, kind) {
     message = `Made ${outputName} for ${doneCount} of ${pluralize(totalCount, "bundle")}.`;
   }
 
+  const bigPdfs = isPrint
+    ? doneResults.flatMap((bundleResult) => (bundleResult.pdfs ?? []).map((pdf) => ({ ...pdf, folder: bundleResult.folder_name })))
+      .filter((pdf) => pdf.file_size > ETSY_MAX_FILE_BYTES)
+    : [];
   renderResultCard(generationResultEl, {
     tone: doneCount > 0 && doneCount === totalCount ? "success" : "warning",
     badgeLabel,
     message,
+    notes: bigPdfs.map((pdf) => `${pdf.folder}: ${describeTooBigForEtsy(pdf)}`),
     summaryRows,
     sections: [
       renderBatchFolderOutcomeSection(bundleResults, kind, result.scale),
@@ -1753,9 +2008,84 @@ function renderUpscaleSummary(result) {
   });
 }
 
+function formatFileSize(bytes) {
+  if (bytes >= 1000 * 1000) {
+    return `${(bytes / (1000 * 1000)).toFixed(1)}${NBSP}MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1000))}${NBSP}KB`;
+}
+
+function describeTooBigForEtsy(pdf) {
+  return `${fileName(pdf.file)} is ${formatFileSize(pdf.file_size)}, more than the 20${NBSP}MB Etsy takes for a file. Split the bundle, or choose a lower DPI.`;
+}
+
+function describeNamedImages(names, onPaper, what) {
+  if (names.length === 0) {
+    return "";
+  }
+  return names.length === 1
+    ? `On ${onPaper}, ${names[0]} ${what.one}.`
+    : `On ${onPaper}, ${names.length} images ${what.many}: ${names.join(", ")}.`;
+}
+
+// One note for the papers an image was turned or shrunk on alike, rather than one each.
+function describeFitChanges(pdfs, field, what) {
+  const papersByNames = new Map();
+  for (const pdf of pdfs) {
+    const names = pdf[field] ?? [];
+    if (names.length > 0) {
+      const key = JSON.stringify(names);
+      papersByNames.set(key, [...(papersByNames.get(key) ?? []), pdf.paper_name]);
+    }
+  }
+  return [...papersByNames].map(([key, papers]) => describeNamedImages(JSON.parse(key), papers.join(" and "), what));
+}
+
+function renderPrintSummary(result) {
+  const pdfs = Array.isArray(result.pdfs) ? result.pdfs : [];
+  const imageCount = result.total_images ?? 0;
+  const noDpi = Array.isArray(result.no_dpi_files) ? result.no_dpi_files : [];
+  const notes = [
+    result.images_skipped > 0 ? `Skipped ${pluralize(result.images_skipped, "file")} that couldn't be read.` : "",
+    ...describeFitChanges(pdfs, "turned_files", {
+      one: "didn't fit the page upright, so it was turned a quarter turn",
+      many: "didn't fit the page upright, so they were turned a quarter turn",
+    }),
+    ...describeFitChanges(pdfs, "shrunk_files", {
+      one: "didn't fit the page either way, so it was shrunk to fit",
+      many: "didn't fit the page either way, so they were shrunk to fit",
+    }),
+    noDpi.length === 1 ? `${noDpi[0]} carries no DPI, so it was printed at 300 DPI.` : "",
+    noDpi.length > 1 ? `${noDpi.length} images carry no DPI, so they were printed at 300 DPI: ${noDpi.join(", ")}.` : "",
+    ...pdfs.filter((pdf) => pdf.file_size > ETSY_MAX_FILE_BYTES).map(describeTooBigForEtsy),
+    result.backgrounds_cleaned > 0 ? `Cleaned the background on ${pluralize(result.backgrounds_cleaned, "image")}.` : "",
+  ];
+
+  renderResultCard(generationResultEl, {
+    tone: pdfs.length > 0 ? "success" : "warning",
+    badgeLabel: pdfs.length > 0 ? "Done" : "Nothing made",
+    message: pdfs.length > 0
+      ? `Made ${pluralize(pdfs.length, "print-ready PDF")} of ${pluralize(imageCount, "image")}, each at its real size.`
+      : result.message || "No print sheets were made.",
+    notes,
+    summaryRows: pdfs.length > 0
+      ? [{ label: "Printed at", value: result.dpi ? `${result.dpi} DPI, every image` : "Each image's own DPI" }]
+      : [],
+    sections: [
+      renderListSection("Files", pdfs.map((pdf) => `${fileName(pdf.file)}: ${pdf.paper_name}, ${pluralize(pdf.pages, "page")}, ${formatFileSize(pdf.file_size)}`)),
+      pdfs.length > 0 ? renderPathSection("Saved in", result.output_path || "", "Copy the folder path", { folder: true }) : "",
+    ],
+  });
+}
+
 function renderGenerationSummary(result, kind = "sheets") {
   if (Array.isArray(result.bundle_results)) {
     renderBatchSummary(result, kind);
+    return;
+  }
+
+  if (kind === "print") {
+    renderPrintSummary(result);
     return;
   }
 
@@ -1855,6 +2185,11 @@ generationModeEls.forEach((modeEl) => {
 });
 
 backgroundCleanModeEl?.addEventListener("change", updateBackgroundCleanControls);
+
+themeToggleButton?.addEventListener("click", () => {
+  const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  setTheme(nextTheme);
+});
 
 // Opens a folder in Finder, File Explorer or the desktop's file manager, and
 // says why not when it can't: as for a "Saves to" folder not made yet.
@@ -2131,7 +2466,8 @@ const folderBrowserState = {
   breadcrumbs: [],
   // Where browsing got to last time, to start from when no path is typed.
   lastPath: "",
-  // The field the chosen folder goes to: "input", or "output" for "Saves to".
+  // The field the chosen folder goes to: "input", "output" for "Saves to",
+  // or "listing" for where listing images go.
   target: "input",
   // Only the latest listing is drawn, so a slow one can't replace a newer one.
   requestId: 0,
@@ -2158,16 +2494,23 @@ function openFolderBrowser(target = "input") {
 }
 
 function describeFolderToChoose(target) {
-  return target === "output"
-    ? "Choose where results are saved"
-    : `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
+  if (target === "output") {
+    return "Choose where results are saved";
+  }
+  if (target === "listing") {
+    return "Choose where listing images go";
+  }
+  return `Choose the ${getSelectedGenerationModeConfig().inputLabel.toLowerCase()}`;
 }
 
 // A typed path is where browsing starts, so it works as a shortcut too. One
 // not made yet, as a ---Created--- folder may not be, opens the nearest folder
 // above it that is.
 function folderToStartFrom(target) {
-  const typedPath = target === "output" ? outputFolderEl.value.trim() : readMainInputFolderPath();
+  const typedPath = {
+    output: outputFolderEl.value.trim(),
+    listing: readListingOutputPath(),
+  }[target] ?? readMainInputFolderPath();
   return typedPath || folderBrowserState.lastPath;
 }
 
@@ -2233,7 +2576,7 @@ function renderFolderBrowser(listing, focusPath = "") {
 
   // Where results are saved may not be made yet, as a ---Created--- folder
   // isn't until the first save: that is no problem to warn about.
-  const notMadeYet = folderBrowserState.target === "output" && listing.missing;
+  const notMadeYet = folderBrowserState.target !== "input" && listing.missing;
   showFolderBrowserNotice(notMadeYet ? "" : listing.message || "");
   folderBrowserStatusEl.textContent = describeFolderContents(listing.image_count ?? 0, folders.length);
   folderBrowserChooseButton.disabled = false;
@@ -2357,6 +2700,15 @@ function showFolderWindowStatus(message, { isError = false } = {}) {
 // bundle folder is then scanned, and a "Saves to" folder remembered.
 async function useChosenFolder(target, chosenPath) {
   showFolderWindowStatus("");
+  if (target === "listing") {
+    listingFolderEl.value = chosenPath;
+    listingFolderEl.scrollLeft = listingFolderEl.scrollWidth;
+    await applyChosenListingFolder();
+    if (document.activeElement === document.body) {
+      browseListingButton?.focus();
+    }
+    return;
+  }
   if (target === "output") {
     outputFolderEl.value = chosenPath;
     outputFolderEl.scrollLeft = outputFolderEl.scrollWidth;
@@ -2385,6 +2737,7 @@ async function useChosenFolder(target, chosenPath) {
 
 browseFolderButton?.addEventListener("click", () => browseForFolder("input"));
 browseOutputButton?.addEventListener("click", () => browseForFolder("output"));
+browseListingButton?.addEventListener("click", () => browseForFolder("listing"));
 
 // A click in a folder's field opens the folder window too, as Browse… beside it
 // does: a path is seldom something to type. Only a click that moves focus into
@@ -2407,6 +2760,7 @@ function browseOnClickInto(fieldEl, target) {
 
 browseOnClickInto(inputFolderEl, "input");
 browseOnClickInto(outputFolderEl, "output");
+browseOnClickInto(listingFolderEl, "listing");
 folderBrowserCancelButton?.addEventListener("click", () => folderBrowserEl.close());
 folderBrowserChooseButton?.addEventListener("click", useBrowsedFolder);
 
@@ -2617,6 +2971,12 @@ coverTitleOnEl?.addEventListener("change", () => {
   field?.addEventListener("change", () => scheduleCoverPreview());
 });
 coverShuffleButton?.addEventListener("click", () => scheduleCoverPreview({ shuffle: true }));
+restoreWatermark();
+// The cover preview shows the mark as the cover will have it.
+watermarkEl?.addEventListener("input", () => {
+  rememberWatermark();
+  scheduleCoverPreview();
+});
 updateCoverTitleControls();
 loadCoverFonts();
 
@@ -2625,15 +2985,7 @@ async function runCoverCollage() {
 
   if (generationState.mode !== "batch") {
     renderPendingResult(generationResultEl, "Working", `Making a ${selectedTemplateLabel.toLowerCase()} cover…`);
-    revealResult(generationResultEl);
-
-    const { ok, data: result, errorMessage } = await postJson("/api/jobs/generate-cover-collage", readCoverCollagePayload());
-    if (!ok) {
-      renderFailedResult(generationResultEl, errorMessage);
-      return;
-    }
-
-    renderGenerationSummary(result, "cover");
+    await startRun("/api/jobs/runs/generate-cover-collage", readCoverCollagePayload());
     return;
   }
 
@@ -2644,7 +2996,6 @@ async function runCoverCollage() {
   }
 
   renderPendingResult(generationResultEl, "Working", `Making ${selectedTemplateLabel.toLowerCase()} covers for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
-  revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/generate-cover-collage-batch", payload);
 }
@@ -2663,8 +3014,7 @@ async function runUpscale() {
 
   if (generationState.mode !== "batch") {
     renderPendingResult(generationResultEl, "Working", `${doing}…`);
-    revealResult(generationResultEl);
-
+  
     // A second or two an image, so even one bundle shows how far it has got.
     await startRun("/api/jobs/runs/upscale-images", readUpscalePayload());
     return;
@@ -2677,7 +3027,6 @@ async function runUpscale() {
   }
 
   renderPendingResult(generationResultEl, "Working", `${doing} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
-  revealResult(generationResultEl);
 
   await startRun("/api/jobs/runs/upscale-images-batch", payload);
 }
@@ -2694,6 +3043,42 @@ upscaleButton?.addEventListener("click", async () => {
   }
 
   await runExclusive(runUpscale);
+});
+
+async function runPrintSheets() {
+  const papers = readPrintPapers().map((paper) => PAPER_NAMES[paper]).join(" and ");
+
+  if (generationState.mode !== "batch") {
+    renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers}…`);
+  
+    // Every image is read and embedded, so even one bundle shows how far it has got.
+    await startRun("/api/jobs/runs/print-sheets", readPrintSheetsPayload());
+    return;
+  }
+
+  const payload = buildBatchPrintSheetsPayload();
+  if (payload.selected_subfolders.length === 0 || !hasValidatedBatchSelection()) {
+    renderPendingResult(generationResultEl, "Check bundles", "Check the picked bundles before making print sheets.");
+    return;
+  }
+
+  renderPendingResult(generationResultEl, "Working", `Making print sheets for ${papers} for ${pluralize(payload.selected_subfolders.length, "bundle")}…`);
+
+  await startRun("/api/jobs/runs/print-sheets-batch", payload);
+}
+
+let printUnit = printUnitEl?.value || "in";
+printUnitEl?.addEventListener("change", () => {
+  convertPrintSpacing(printUnit, printUnitEl.value);
+  printUnit = printUnitEl.value;
+});
+
+printButton?.addEventListener("click", async () => {
+  if (printButton.disabled || !validatePrintSettings()) {
+    return;
+  }
+
+  await runExclusive(runPrintSheets);
 });
 
 generateButton?.addEventListener("click", async () => {
@@ -2740,7 +3125,6 @@ generateButton?.addEventListener("click", async () => {
 async function runPageGeneration() {
   const config = getSelectedGenerationModeConfig();
   renderPendingResult(generationResultEl, "Working", getGenerationStatusMessage());
-  revealResult(generationResultEl);
 
   if (config.runEndpoint) {
     await startRun(config.runEndpoint, config.payload());
@@ -2846,21 +3230,33 @@ function describeRunHeadline(status) {
     return status.batch ? `Starting on ${pluralize(status.bundles_total, "bundle")}…` : "Starting…";
   }
 
-  // Same-size runs say "Saving images" as their step.
-  const saving = status.kind === "upscale" && status.step === "Saving images";
+  // Same-size runs say "Saving images into …" as their step.
+  const saving = status.kind === "upscale" && String(status.step || "").startsWith("Saving images");
   if (!status.batch) {
-    return `${saving ? "Saving" : "Upscaling"} the images in ${status.bundle_name}…`;
+    const doing = {
+      sheets: "Making preview sheets for",
+      cover: "Making a cover for",
+      upscale: saving ? "Saving the images in" : "Upscaling the images in",
+      print: "Making print sheets for",
+    }[status.kind] || "Working on";
+    return `${doing} ${status.bundle_name}…`;
   }
 
-  const doing = { sheets: "Making sheets for", cover: "Making a cover for", upscale: saving ? "Saving images for" : "Upscaling" }[status.kind] || "Working on";
+  const doing = {
+    sheets: "Making sheets for",
+    cover: "Making a cover for",
+    upscale: saving ? "Saving images for" : "Upscaling",
+    print: "Making print sheets for",
+  }[status.kind] || "Working on";
   return `${doing} bundle ${status.bundle_number} of ${status.bundles_total}: ${status.bundle_name}`;
 }
 
 function describeRunDetail(status) {
   const parts = [];
-  // Only images are counted; any other step, such as the preview video, is named.
-  if (status.step_total) {
-    parts.push(`${status.step_done} of ${pluralize(status.step_total, "image")} done`);
+  // What it is doing now, such as "Saving the sheets in ---Ready---", and how
+  // far through that it is.
+  if (status.step && status.step_total) {
+    parts.push(`${status.step}: ${status.step_done} of ${status.step_total}`);
   } else if (status.step) {
     parts.push(status.step);
   }
@@ -2952,6 +3348,123 @@ async function showVersionStatus() {
   messageEl.textContent = data.message;
 }
 
+restoreTheme();
+// The status bar, pinned to the top of the window: what the folder check says
+// while its card is scrolled out of view, and what "Your files" says (what a
+// job is doing now, then how it ended) while that card is. It copies the
+// cards rather than being told separately, so it can never say otherwise.
+const statusBarEl = document.getElementById("status-bar");
+const statusBarFolderButton = document.getElementById("status-bar-folder");
+const statusBarFolderBadgeEl = document.getElementById("status-bar-folder-badge");
+const statusBarFolderNameEl = document.getElementById("status-bar-folder-name");
+const statusBarFolderMessageEl = document.getElementById("status-bar-folder-message");
+const statusBarRunEl = document.getElementById("status-bar-run");
+const statusBarRunBadgeEl = document.getElementById("status-bar-run-badge");
+const statusBarRunHeadlineEl = document.getElementById("status-bar-run-headline");
+const statusBarRunDetailEl = document.getElementById("status-bar-run-detail");
+const statusBarProgressEl = document.getElementById("status-bar-progress");
+const statusBarShowFilesButton = document.getElementById("status-bar-show-files");
+// A card counts as in view with this much of it showing below the bar.
+const STATUS_BAR_TOP = 72;
+const STATUS_BAR_CARD_IN_VIEW = 140;
+
+const statusBarState = {
+  // Something new in "Your files" (work going on, or how it ended) that its
+  // card hasn't been seen showing.
+  filesUnseen: false,
+  filesWorking: false,
+  // What "Your files" said last: news is a change to it, not a copied path.
+  filesSaid: "",
+  frame: 0,
+};
+
+function copyBadge(fromEl, toEl) {
+  const badge = fromEl.querySelector(".result-badge");
+  toEl.className = badge ? badge.className : "result-badge result-badge--neutral";
+  setTextIfChanged(toEl, badge?.textContent.trim() || "");
+  return badge?.textContent.trim() || "";
+}
+
+function updateStatusBarFolder() {
+  const label = copyBadge(scanResultEl, statusBarFolderBadgeEl);
+  const folderPath = generationState.mode === "single" ? readWorkingFolderPath() : readMainInputFolderPath();
+  setTextIfChanged(statusBarFolderNameEl, folderPath ? `${fileName(folderPath)}:` : "");
+  setTextIfChanged(statusBarFolderMessageEl, scanResultEl.querySelector(".result-message")?.textContent.trim() || "");
+  statusBarFolderButton.dataset.empty = String(label === "" || label === "Waiting");
+  refreshStatusBar();
+}
+
+function updateStatusBarFiles() {
+  const label = copyBadge(generationResultEl, statusBarRunBadgeEl);
+  const progressEl = generationResultEl.querySelector(".run-progress");
+  const headline = generationResultEl.querySelector(".result-message")?.textContent.trim() || "";
+  setTextIfChanged(statusBarRunHeadlineEl, headline);
+  setTextIfChanged(statusBarRunDetailEl, progressEl?.querySelector(".run-progress__detail")?.textContent || "");
+  const bar = progressEl?.querySelector("progress");
+  statusBarProgressEl.hidden = !bar;
+  if (bar) {
+    statusBarProgressEl.max = bar.max;
+    statusBarProgressEl.value = bar.value;
+  }
+
+  // Nothing made yet is nothing to show; anything else is news until seen.
+  statusBarState.filesWorking = label === "Working";
+  const said = `${label}\n${headline}`;
+  if (said !== statusBarState.filesSaid) {
+    statusBarState.filesSaid = said;
+    statusBarState.filesUnseen = label !== "" && label !== "Waiting";
+  }
+  statusBarShowFilesButton.hidden = statusBarState.filesWorking;
+  refreshStatusBar();
+}
+
+function cardInView(cardEl) {
+  const rect = cardEl.getBoundingClientRect();
+  const showing = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, STATUS_BAR_TOP);
+  return showing >= Math.min(STATUS_BAR_CARD_IN_VIEW, rect.height / 2);
+}
+
+function refreshStatusBar() {
+  if (!statusBarEl) {
+    return;
+  }
+  const scanCard = scanResultEl.closest(".result-panel");
+  const filesCard = generationResultEl.closest(".result-panel");
+  const filesInView = cardInView(filesCard);
+  // A job's outcome, once its card has been seen, is no longer news.
+  if (filesInView && !statusBarState.filesWorking) {
+    statusBarState.filesUnseen = false;
+  }
+
+  statusBarFolderButton.hidden = statusBarFolderButton.dataset.empty !== "false" || cardInView(scanCard);
+  statusBarRunEl.hidden = !statusBarState.filesUnseen || filesInView;
+  statusBarEl.hidden = statusBarFolderButton.hidden && statusBarRunEl.hidden;
+  // Cards that stay in view beside their steps are kept clear of it.
+  document.documentElement.style.setProperty("--status-bar-offset", `${statusBarEl.hidden ? 0 : statusBarEl.offsetHeight}px`);
+}
+
+function scheduleStatusBarRefresh() {
+  if (!statusBarState.frame) {
+    statusBarState.frame = requestAnimationFrame(() => {
+      statusBarState.frame = 0;
+      refreshStatusBar();
+    });
+  }
+}
+
+if (statusBarEl) {
+  // Every change to a card: its words, and a progress bar's value.
+  const watch = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["value", "max", "class"] };
+  new MutationObserver(updateStatusBarFolder).observe(scanResultEl, watch);
+  new MutationObserver(updateStatusBarFiles).observe(generationResultEl, watch);
+  window.addEventListener("scroll", scheduleStatusBarRefresh, { passive: true });
+  window.addEventListener("resize", scheduleStatusBarRefresh);
+  statusBarFolderButton.addEventListener("click", () => revealResult(scanResultEl));
+  statusBarShowFilesButton.addEventListener("click", () => revealResult(generationResultEl));
+  updateStatusBarFolder();
+  updateStatusBarFiles();
+}
+
 updatePreviewVideoControls();
 updateBackgroundCleanControls();
 updateSheetLayoutControls();
@@ -2978,4 +3491,5 @@ inputFolderEl?.addEventListener("change", () => {
   resetCoverCollageIncludeList();
 });
 outputFolderEl?.addEventListener("change", applyChosenOutputFolder);
+listingFolderEl?.addEventListener("change", applyChosenListingFolder);
 outputFolderEl?.addEventListener("input", updateOpenOutputButton);

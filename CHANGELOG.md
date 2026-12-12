@@ -7,6 +7,53 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Print sheets (PDF)** for junk journal kits, ephemera and other
+  printables: a PDF for US Letter and one for A4 with every image at its real
+  size, ready to print and cut out. Each prints at its pixels over the DPI
+  saved in it (300 for a file with none), or at one DPI given for every image.
+  Pages are filled to waste as little paper as possible, each row of images
+  sharing its top edge to cut along; an image too big for the paper is turned
+  to fit, or else shrunk, and the result says which. Optional dashed cut
+  lines, and a line in the margin asking buyers to print at 100%; the PDF also
+  asks print dialogs for actual size. Says when a PDF is over the 20 MB Etsy
+  takes for a file. For one bundle or many, in the background with progress.
+  (`POST /api/jobs/print-sheets`, `POST /api/jobs/print-sheets-batch` and
+  their `/runs/` forms)
+- **Watermark** in step 2: your shop's name, or any short text, in the bottom
+  right corner of every preview sheet and cover, and on the cover preview, so
+  listing images are marked as yours. Remembered for next time; print sheets
+  are never marked. The app Pasteup grew out of stamped one shop's name on
+  its grid pages; this is the seller's own. (`watermark` on the sheet and
+  cover requests)
+- **Chalkboard theme** is back: a dark theme from the button in the header,
+  remembered for next time. Until you pick one, the page follows your
+  system's light or dark setting.
+- **Listing images go to**, in step 3: a folder of their own for preview
+  sheets, covers and print sheets, such as `---Ready---`, while resized images
+  go in **Saves to**. With one folder for everything, the sheets and cover
+  made after an upscale went in with the upscaled images. Remembered for the
+  folder scanned; empty, everything goes in **Saves to** as before.
+- **Status bar** pinned to the top of the window: the folder checked, while
+  **Folder check** is scrolled out of view, and what a job is doing, while
+  **Your files** is: its progress bar, and its step, such as "Upscaling
+  images 2x into the PNG and JPG folders" or "Saving the sheets in
+  ---Ready---", then how it ended, with **See your files**. Starting a job no
+  longer scrolls the page down to **Your files**.
+- One bundle's preview sheets and cover run in the background too, so they
+  show their progress (`POST /api/jobs/runs/generate`,
+  `POST /api/jobs/runs/generate-cover-collage`).
+
+### Fixed
+- **Folder check** and **Your files** stay in view beside their steps on a
+  wide window, as they were meant to: a later style made them scroll away.
+  Taller than the window, they scroll inside.
+- **PNGs read as the DPI asked for**, as JPGs do. A PNG holds whole pixels per
+  metre, and 300 DPI was held as 299.9994: 299 in programs that drop the
+  decimals. It is now rounded up, to read as 300.02. A PNG copied at the same
+  size also had its EXIF resolution left at 72, which some programs show; it
+  is now set too.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

@@ -19,6 +19,9 @@ from pasteup.models.schemas import (
     BatchCoverCollageResult,
     BatchGenerationRequest,
     BatchGenerationResponse,
+    BatchPrintSheetsRequest,
+    BatchPrintSheetsResponse,
+    BatchPrintSheetsResult,
     BatchUpscaleRequest,
     BatchUpscaleResponse,
     BatchUpscaleResult,
@@ -37,6 +40,10 @@ from pasteup.models.schemas import (
     OpenFolderResponse,
     PickFolderRequest,
     PickFolderResponse,
+    PrintSheetsFile,
+    PrintSheetsOptions,
+    PrintSheetsRequest,
+    PrintSheetsResponse,
     RunStatus,
     ScanRequest,
     ScanResponse,
@@ -58,7 +65,9 @@ from pasteup.services.folder_picker import pick_folder
 from mullion import (
     DEFAULT_DPI,
     PageGeometry,
+    WatermarkStyle,
     resolve_page_geometry,
+    watermark,
 )
 from pasteup.services.folder_scanner import (
     find_bundle_images,
@@ -70,6 +79,7 @@ from pasteup.services.folder_scanner import (
     scan_folder,
 )
 from pasteup.services.grid_composer import compose_image_grids
+from pasteup.services.print_sheets import make_print_sheets
 from pasteup.services.runs import NO_PROGRESS, Progress, RunAlreadyGoing, RunKind, runs
 from pasteup.services.showcase import DEFAULT_IMAGES_PER_PAGE, compose_showcase
 from pasteup.services.image_facts import summarize_image_facts
@@ -83,6 +93,20 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 # 100 megapixels (~300 MB a page) still covers a 24x36in poster at 300 DPI; past
 # it, a typo or a unit mix-up asks for tens of gigabytes and kills the process.
 MAX_PAGE_MEGAPIXELS = 100
+
+# The seller's mark on sheets and covers. Dark type over a pale halo reads on a
+# white sheet and on a busy cover alike; sized against the page's shorter side,
+# so a small cover preview shows it as the saved cover will.
+WATERMARK_STYLE = WatermarkStyle(
+    type_scale=0.03,
+    min_type_px=12,
+    max_type_px=240,
+    margin_scale=0.025,
+    color=(45, 45, 45),
+    opacity=150,
+    shadow_color=(255, 255, 255),
+    shadow_opacity=150,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +122,7 @@ class _OutputOptions:
     background_clean_mode: BackgroundCleanMode = BackgroundCleanMode.OFF
     background_tolerance: int = DEFAULT_TOLERANCE
     background_feather: int = 1
+    watermark: str = ""
 
     @classmethod
     def from_payload(cls, payload) -> "_OutputOptions":
@@ -109,7 +134,14 @@ class _OutputOptions:
             ),
             background_tolerance=getattr(payload, "background_tolerance", DEFAULT_TOLERANCE),
             background_feather=getattr(payload, "background_feather", 1),
+            watermark=getattr(payload, "watermark", ""),
         )
+
+    def marked(self, pages: list[Image.Image]) -> list[Image.Image]:
+        """``pages`` with the watermark in their bottom right corner, if there is one."""
+        if not self.watermark:
+            return pages
+        return [watermark(page, self.watermark, style=WATERMARK_STYLE).convert(page.mode) for page in pages]
 
     def geometry(self, *, page_width: float, page_height: float) -> PageGeometry:
         if not (math.isfinite(page_width) and math.isfinite(page_height)):
@@ -253,6 +285,10 @@ def scan_selected_batch_folders_job(
 
 @router.post("/generate", response_model=GenerationResponse)
 def generate_job(payload: GenerationRequest):
+    return _sheets_for_request(payload)
+
+
+def _sheets_for_request(payload: GenerationRequest, progress: Progress = NO_PROGRESS):
     return _generate_for_single_folder(
         folder_path=payload.folder_path,
         output_path=payload.output_path,
@@ -269,11 +305,16 @@ def generate_job(payload: GenerationRequest):
         layout=payload.layout,
         images_per_page=payload.images_per_page,
         options=_OutputOptions.from_payload(payload),
+        progress=progress,
     )
 
 
 @router.post("/generate-cover-collage", response_model=CoverCollageResponse)
 def generate_cover_collage_job(payload: CoverCollageGenerationRequest) -> CoverCollageResponse:
+    return _cover_for_request(payload)
+
+
+def _cover_for_request(payload: CoverCollageGenerationRequest, progress: Progress = NO_PROGRESS) -> CoverCollageResponse:
     response = _generate_cover_collage_for_single_folder(
         folder_path=payload.folder_path,
         output_path=payload.output_path,
@@ -286,6 +327,7 @@ def generate_cover_collage_job(payload: CoverCollageGenerationRequest) -> CoverC
         options=_OutputOptions.from_payload(payload),
         cover_title=payload.cover_title,
         seed=payload.seed,
+        progress=progress,
     )
     if isinstance(response, JSONResponse):
         content = json.loads(response.body.decode("utf-8"))
@@ -374,10 +416,63 @@ def upscale_images_batch_job(payload: BatchUpscaleRequest) -> BatchUpscaleRespon
     return _upscale_bundles(payload, _plan_batch(payload))
 
 
+@router.post("/print-sheets", response_model=PrintSheetsResponse)
+def print_sheets_job(payload: PrintSheetsRequest) -> PrintSheetsResponse:
+    """A printable PDF per paper size of one bundle's images, each at its real size."""
+    try:
+        return _print_sheets_for_folder(payload, folder_path=payload.folder_path, output_path=payload.output_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/print-sheets-batch", response_model=BatchPrintSheetsResponse)
+def print_sheets_batch_job(payload: BatchPrintSheetsRequest) -> BatchPrintSheetsResponse:
+    return _print_sheets_for_bundles(payload, _plan_batch(payload))
+
+
 # The same jobs, started in the background so the page can show progress (see
 # services/runs.py). Each takes the request its counterpart above takes and
 # checks it the same way before starting, so a bad request is still a 400.
 # Once a run is done, its `result` is what the counterpart would have answered.
+
+
+@router.post("/runs/generate", status_code=202, response_model=RunStatus)
+def start_sheets_for_one_bundle(payload: GenerationRequest) -> RunStatus:
+    """One bundle's sheets, and its video, which can take a minute: progress names each step."""
+    _check_bundle_folder(payload.folder_path)
+
+    def work(progress: Progress) -> GenerationResponse:
+        progress.bundle(1, resolve_folder_path(payload.folder_path).name)
+        return _answer_or_raise(_sheets_for_request(payload, progress))
+
+    return _start_run("sheets", None, work)
+
+
+@router.post("/runs/generate-cover-collage", status_code=202, response_model=RunStatus)
+def start_cover_for_one_bundle(payload: CoverCollageGenerationRequest) -> RunStatus:
+    """One bundle's cover, as Make cover saves it."""
+    _check_bundle_folder(payload.folder_path)
+
+    def work(progress: Progress) -> CoverCollageResponse:
+        progress.bundle(1, resolve_folder_path(payload.folder_path).name)
+        return _cover_for_request(payload, progress)
+
+    return _start_run("cover", None, work)
+
+
+def _check_bundle_folder(folder_path: str) -> None:
+    """A 400 before a run starts, for a folder with no images to make anything from."""
+    scan_result = scan_folder(folder_path)
+    if not scan_result["valid"]:
+        raise HTTPException(status_code=400, detail=str(scan_result["message"]))
+
+
+def _answer_or_raise(response):
+    """A job's answer, or its error as the HTTPException a run reports."""
+    if isinstance(response, JSONResponse):
+        content = json.loads(response.body.decode("utf-8"))
+        raise HTTPException(status_code=response.status_code, detail=content.get("message", "Unable to make the images."))
+    return response
 
 
 @router.post("/runs/generate-all-folders", status_code=202, response_model=RunStatus)
@@ -396,6 +491,33 @@ def start_covers_for_bundles(payload: BatchCoverCollageGenerationRequest) -> Run
 def start_upscaling_bundles(payload: BatchUpscaleRequest) -> RunStatus:
     plan = _plan_batch(payload)
     return _start_run("upscale", plan, lambda progress: _upscale_bundles(payload, plan, progress))
+
+
+@router.post("/runs/print-sheets", status_code=202, response_model=RunStatus)
+def start_print_sheets(payload: PrintSheetsRequest) -> RunStatus:
+    """One bundle: every image is read, sized and embedded, so progress counts them."""
+    # Checked before starting, so a folder that won't do is still a 400.
+    try:
+        _print_sheet_images(payload.folder_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def work(progress: Progress) -> PrintSheetsResponse:
+        progress.bundle(1, resolve_folder_path(payload.folder_path).name)
+        try:
+            return _print_sheets_for_folder(
+                payload, folder_path=payload.folder_path, output_path=payload.output_path, progress=progress
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _start_run("print", None, work)
+
+
+@router.post("/runs/print-sheets-batch", status_code=202, response_model=RunStatus)
+def start_print_sheets_for_bundles(payload: BatchPrintSheetsRequest) -> RunStatus:
+    plan = _plan_batch(payload)
+    return _start_run("print", plan, lambda progress: _print_sheets_for_bundles(payload, plan, progress))
 
 
 @router.post("/runs/upscale-images", status_code=202, response_model=RunStatus)
@@ -463,7 +585,7 @@ class _BatchPlan:
 
 
 def _plan_batch(
-    payload: BatchGenerationRequest | BatchCoverCollageGenerationRequest | BatchUpscaleRequest,
+    payload: BatchGenerationRequest | BatchCoverCollageGenerationRequest | BatchUpscaleRequest | BatchPrintSheetsRequest,
 ) -> _BatchPlan:
     """Raises HTTPException (400) for a parent that isn't a folder, or a pick
     that isn't one of its bundles. No pick at all means every bundle."""
@@ -506,7 +628,12 @@ def _start_run(kind: RunKind, plan: _BatchPlan | None, work: Callable[[Progress]
     return RunStatus(**run.snapshot())
 
 
-_RUN_OUTPUTS: dict[str, str] = {"sheets": "preview sheets", "cover": "covers", "upscale": "upscaled images"}
+_RUN_OUTPUTS: dict[str, str] = {
+    "sheets": "preview sheets",
+    "cover": "covers",
+    "upscale": "upscaled images",
+    "print": "print sheets",
+}
 
 
 def _make_covers_for_bundles(
@@ -532,6 +659,7 @@ def _make_covers_for_bundles(
                 options=_OutputOptions.from_payload(payload),
                 cover_title=payload.cover_title,
                 seed=payload.seed,
+                progress=progress,
             )
         )
     generated_folders = sum(1 for result in bundle_results if result.success and result.pages_generated > 0)
@@ -633,6 +761,135 @@ def _make_sheets_for_bundles(
             f"Detected {total_detected_folders} eligible folder(s) under the parent. "
             f"Processed {selected_folders} selected folder(s). "
             f"Generated collage pages for {generated_folders} folder(s)."
+        ),
+    )
+
+
+def _print_sheet_images(folder_path: str) -> list[str]:
+    """The images a bundle's print sheets show: those the folder check counts.
+
+    Raises ValueError, with a message for the user, when there are none.
+    """
+    try:
+        scan_result = scan_folder(folder_path)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid folder path.") from exc
+    except OSError as exc:
+        raise ValueError(f"Unable to access folder: {exc}") from exc
+    if not scan_result["valid"]:
+        raise ValueError(str(scan_result["message"]))
+    return [str(path) for path in find_bundle_images(resolve_folder_path(folder_path)).paths]
+
+
+def _print_sheets_for_folder(
+    payload: PrintSheetsOptions,
+    *,
+    folder_path: str,
+    output_path: str,
+    progress: Progress = NO_PROGRESS,
+) -> PrintSheetsResponse:
+    """Raises ValueError, with a message for the user, when the folder has no
+    images, the margin leaves no room or the PDFs can't be saved."""
+    image_paths = _print_sheet_images(folder_path)
+    options = _OutputOptions.from_payload(payload)
+    output_folder = Path(output_path).expanduser()
+    try:
+        summary = make_print_sheets(
+            image_paths,
+            output_folder,
+            papers=payload.papers,
+            margin=payload.margin_points(),
+            gap=payload.gap_points(),
+            dpi=payload.dpi,
+            cut_lines=payload.cut_lines,
+            print_note=payload.print_note,
+            title=title_from_folder_name(resolve_folder_path(folder_path).name),
+            producer=f"Pasteup {__version__}",
+            background_clean_mode=options.background_clean_mode,
+            background_tolerance=options.background_tolerance,
+            background_feather=options.background_feather,
+            report=lambda done, total: progress.step(f"Placing images on the PDF pages in {output_folder.name}", done, total),
+        )
+    except OSError as exc:
+        raise ValueError(f"Couldn't save the PDFs: {exc}") from exc
+
+    pdfs = [
+        PrintSheetsFile(
+            paper=sheet.paper.key,
+            paper_name=sheet.paper.name,
+            file=sheet.path,
+            pages=sheet.pages,
+            file_size=sheet.file_size,
+            turned_files=sheet.turned_files,
+            shrunk_files=sheet.shrunk_files,
+        )
+        for sheet in summary.files
+    ]
+    return PrintSheetsResponse(
+        success=bool(pdfs),
+        total_images=summary.images_placed,
+        output_path=str(output_folder),
+        output_files=[pdf.file for pdf in pdfs],
+        pdfs=pdfs,
+        images_skipped=len(summary.skipped_files),
+        skipped_files=summary.skipped_files,
+        no_dpi_files=summary.no_dpi_files if payload.dpi is None else [],
+        dpi=payload.dpi,
+        backgrounds_cleaned=summary.backgrounds_cleaned,
+        message=summary.user_message,
+    )
+
+
+def _print_sheets_for_bundles(
+    payload: BatchPrintSheetsRequest,
+    plan: _BatchPlan,
+    progress: Progress = NO_PROGRESS,
+) -> BatchPrintSheetsResponse:
+    bundle_results: list[BatchPrintSheetsResult] = []
+    for number, bundle_folder in enumerate(plan.bundles, start=1):
+        progress.bundle(number, bundle_folder.name)
+        bundle_output = _build_batch_bundle_output_path(created_root=plan.created_root, bundle_folder=bundle_folder)
+        try:
+            response = _print_sheets_for_folder(
+                payload, folder_path=str(bundle_folder), output_path=str(bundle_output), progress=progress
+            )
+        except ValueError as exc:
+            bundle_results.append(
+                BatchPrintSheetsResult(
+                    folder_name=bundle_folder.name,
+                    success=False,
+                    total_images=0,
+                    output_path=str(bundle_output),
+                    message=str(exc),
+                )
+            )
+            continue
+        bundle_results.append(
+            BatchPrintSheetsResult(
+                folder_name=bundle_folder.name,
+                success=response.success,
+                total_images=response.total_images,
+                output_path=response.output_path,
+                output_files=response.output_files,
+                pdfs=response.pdfs,
+                images_skipped=response.images_skipped,
+                message=response.message,
+            )
+        )
+    generated_folders = sum(1 for result in bundle_results if result.success)
+
+    return BatchPrintSheetsResponse(
+        success=True,
+        processed_folders=len(plan.bundles),
+        generated_folders=generated_folders,
+        total_detected_folders=len(plan.detected_bundles),
+        selected_folders=len(plan.bundles),
+        bundle_results=bundle_results,
+        created_output_root_path=str(plan.created_root),
+        message=(
+            f"Detected {len(plan.detected_bundles)} eligible folder(s) under the parent. "
+            f"Processed {len(plan.bundles)} selected folder(s). "
+            f"Made print sheets for {generated_folders} folder(s)."
         ),
     )
 
@@ -751,7 +1008,9 @@ def _upscale_single_folder(
         sources = _upscale_sources(folder_path)
 
     output_dir = Path(output_path).expanduser()
-    step = "Upscaling images" if scale > 1 else "Saving images"
+    # Where they go, as the files are sorted into folders by format.
+    folders = {"both": "the PNG and JPG folders", "png": "the PNG folder", "jpg": "the JPG folder"}[save_as]
+    step = f"Upscaling images {scale}x into {folders}" if scale > 1 else f"Saving images into {folders}"
     options = {
         "scale": scale,
         "dpi": dpi,
@@ -849,6 +1108,7 @@ def _generate_cover_collage_batch_result(
     options: _OutputOptions | None = None,
     cover_title: CoverTitleOptions | None = None,
     seed: int | None = None,
+    progress: Progress = NO_PROGRESS,
 ) -> BatchCoverCollageResult:
     bundle_output = _build_batch_bundle_output_path(
         created_root=created_root,
@@ -865,6 +1125,7 @@ def _generate_cover_collage_batch_result(
         options=options,
         cover_title=cover_title,
         seed=seed,
+        progress=progress,
     )
 
     if isinstance(generation_response, JSONResponse):
@@ -911,7 +1172,9 @@ def _generate_cover_collage_for_single_folder(
     options: _OutputOptions | None = None,
     cover_title: CoverTitleOptions | None = None,
     seed: int | None = None,
+    progress: Progress = NO_PROGRESS,
 ):
+    progress.step("Laying out the cover")
     composed = _compose_cover_for_folder(
         folder_path=folder_path,
         page_width=page_width,
@@ -925,9 +1188,11 @@ def _generate_cover_collage_for_single_folder(
     )
     if isinstance(composed, JSONResponse):
         return composed
+    output_folder = Path(output_path).expanduser()
+    progress.step(f"Saving the cover in {output_folder.name}")
     output_files = export_pages(
         composed.pages,
-        output_path,
+        output_folder,
         export_format,
         filename_prefix="cover_collage",
         dpi=composed.geometry.dpi,
@@ -938,7 +1203,7 @@ def _generate_cover_collage_for_single_folder(
         total_images=composed.summary.total_images_placed,
         pages_generated=len(output_files),
         output_files=output_files,
-        output_path=str(Path(output_path).expanduser()),
+        output_path=str(output_folder),
         page_geometry=composed.geometry.description,
         seed=composed.seed,
         message=composed.summary.user_message,
@@ -1024,6 +1289,7 @@ def _compose_cover_for_folder(
         background_feather=resolved_options.background_feather,
         title=title,
     )
+    pages = resolved_options.marked(pages)
     return _ComposedCover(pages=pages, summary=summary, geometry=geometry, seed=used_seed)
 
 
@@ -1087,6 +1353,7 @@ def _generate_for_single_folder(
         "background_tolerance": resolved_options.background_tolerance,
         "background_feather": resolved_options.background_feather,
     }
+    progress.step("Laying out the sheets")
     try:
         if layout == "showcase":
             pages, compose_summary = compose_showcase(
@@ -1112,13 +1379,21 @@ def _generate_for_single_folder(
         # Settings that leave no room for a cell, such as a margin wider than
         # half the page. Reported as the user's to fix, not as a server fault.
         return _generation_error(output_path=output_path, message=str(exc))
-    output_files = export_pages(pages, output_path, export_format, dpi=geometry.dpi)
+    pages = resolved_options.marked(pages)
+    output_folder = Path(output_path).expanduser()
+    output_files = export_pages(
+        pages,
+        output_folder,
+        export_format,
+        dpi=geometry.dpi,
+        report=lambda done, total: progress.step(f"Saving the sheets in {output_folder.name}", done, total),
+    )
     video_file: str | None = None
     video_created = False
     video_status_message: str | None = None
     if create_video and output_files:
         progress.step("Making the preview video")
-        requested_video_path = str((Path(output_path).expanduser() / video_filename).resolve())
+        requested_video_path = str((output_folder / video_filename).resolve())
         try:
             video_file = build_preview_video(
                 page_paths=output_files,
@@ -1146,7 +1421,7 @@ def _generate_for_single_folder(
         total_images=compose_summary.total_images_placed,
         pages_generated=len(output_files),
         output_files=output_files,
-        output_path=str(Path(output_path).expanduser()),
+        output_path=str(output_folder),
         video_file=video_file,
         video_created=video_created,
         images_dropped=compose_summary.total_images_dropped,

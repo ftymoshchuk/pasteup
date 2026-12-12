@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
 from pasteup.main import app
-from pasteup.services.dpi_stamp import with_dpi
+from pasteup.services.dpi_stamp import png_pixels_per_metre, with_dpi
+from pasteup.services.exporter import export_pages
 from pasteup.services.image_facts import ImageFacts, merge_summaries, read_image_facts, summarize_image_facts
 
 client = TestClient(app)
@@ -140,6 +141,48 @@ def test_a_pngs_dpi_is_set_and_everything_else_kept() -> None:
     assert stamped.count(b"pHYs") == 1
     # A PNG without one gets one too.
     assert round(_open(with_dpi(_png(), 300)).info["dpi"][0]) == 300
+
+
+def test_a_pngs_exif_resolution_is_set_too() -> None:
+    """Photoshop, Canva and phones write EXIF into a PNG as well. Copied with
+    only its pHYs set, a 72 DPI PNG still said 72 wherever EXIF was read,
+    while the same copy as a JPG said 300."""
+    exif = Image.Exif()
+    exif[0x011A], exif[0x011B], exif[0x0128] = 72, 72, 2
+    original = _png(dpi=72, exif=exif)
+
+    stamped = with_dpi(original, 300)
+
+    with _open(stamped) as image, _open(original) as before:
+        written = image.getexif()
+        assert (written[0x011A], written[0x011B], written[0x0128]) == (300, 300, 2)
+        assert image.tobytes() == before.tobytes()
+    assert stamped.count(b"eXIf") == 1
+
+
+def test_a_png_reads_as_at_least_its_dpi() -> None:
+    """A PNG counts pixels per metre, so no DPI is held exactly. The nearest
+    for 300, 11811, read back as 299.9994: 299 where the decimals are dropped,
+    and short of an "at least 300 DPI" check."""
+    for dpi in range(1, 1201):
+        read = png_pixels_per_metre(dpi) * 0.0254
+
+        assert dpi <= read < dpi + 0.0254
+
+
+def test_every_png_pasteup_writes_reads_as_at_least_its_dpi(tmp_path: Path) -> None:
+    source = tmp_path / "bundle"
+    source.mkdir()
+    (source / "fox.png").write_bytes(_png((64, 48), dpi=72))
+
+    _upscale(source, tmp_path / "same", save_as="png")
+    _upscale(source, tmp_path / "bigger", scale=2, save_as="png")
+    page = export_pages([Image.new("RGB", (60, 80))], tmp_path / "pages", "PNG", path_mode="absolute", dpi=300)[0]
+
+    for path in (tmp_path / "same" / "PNG" / "fox.png", tmp_path / "bigger" / "PNG" / "fox.png", Path(page)):
+        with Image.open(path) as image:
+            assert int(image.info["dpi"][0]) == int(image.info["dpi"][1]) == 300, path
+        assert read_image_facts(path).dpi == 300
 
 
 def test_a_jpegs_dpi_is_set_in_jfif_and_exif_without_re_encoding_it() -> None:
