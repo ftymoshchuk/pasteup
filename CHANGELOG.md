@@ -7,6 +7,8 @@ All notable changes to Pasteup are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 ### Added
 - **Print sheets (PDF)** for junk journal kits, ephemera and other
   printables: a PDF for US Letter and one for A4 with every image at its real
@@ -227,7 +229,8 @@ The first release on PyPI.
   already running and moves to a free port when another program has 8000.
   `pasteup --shortcut` makes a double-click launcher.
 
-[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/ftymoshchuk/pasteup/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/ftymoshchuk/pasteup/compare/v0.3.0...v0.4.0
